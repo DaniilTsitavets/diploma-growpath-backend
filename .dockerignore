@@ -6,3 +6,17 @@ aidlc
 **/__pycache__
 **/.pytest_cache
 **/*.egg-info
+**/.claude
+**/tests
+.github
+.idea
+.ruff_cache
+.coverage
+docs
+dev-ui
+infra
+scripts
+contracts
+media
+tasks
+*.md
