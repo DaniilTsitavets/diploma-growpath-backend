@@ -34,6 +34,7 @@ services:
     build:
       context: .
       dockerfile: services/commerce/Dockerfile
+    command: ["sh", "-c", "alembic upgrade head && python -m app.seed && exec uvicorn app.main:create_app"]
     environment:
       COMMERCE_DATABASE_URL: postgresql+psycopg://commerce:${COMMERCE_DB_PASSWORD:?set COMMERCE_DB_PASSWORD}@commerce-db:5432/commerce
       COMMERCE_ORDER_PLACED_TOPIC_ARN: arn:aws:sns:us-east-1:000000000000:order-placed
@@ -59,6 +60,7 @@ services:
     build:
       context: .
       dockerfile: services/entitlement/Dockerfile
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:create_app"]
     environment:
       ENTITLEMENT_DATABASE_URL: postgresql+psycopg://entitlement:${ENTITLEMENT_DB_PASSWORD:?set ENTITLEMENT_DB_PASSWORD}@entitlement-db:5432/entitlement
       ENTITLEMENT_ORDER_PLACED_QUEUE_URL: http://localstack:4566/000000000000/entitlement-order-placed
@@ -84,6 +86,7 @@ services:
     build:
       context: .
       dockerfile: services/plant-care/Dockerfile
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:create_app"]
     environment:
       PLANT_CARE_DATABASE_URL: postgresql+psycopg://plant_care:${PLANT_CARE_DB_PASSWORD:?set PLANT_CARE_DB_PASSWORD}@plant-care-db:5432/plant_care
       PLANT_CARE_ORDER_PLACED_QUEUE_URL: http://localstack:4566/000000000000/plant-care-order-placed
@@ -156,6 +159,7 @@ services:
     build:
       context: .
       dockerfile: services/expert-consultation/Dockerfile
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:create_app"]
     environment:
       EXPERT_CONSULTATION_DATABASE_URL: postgresql+psycopg://expert:${EXPERT_DB_PASSWORD:?set EXPERT_DB_PASSWORD}@expert-db:5432/expert
       EXPERT_CONSULTATION_ESCALATION_QUEUE_URL: http://localstack:4566/000000000000/expert-escalation-requested
