@@ -2,7 +2,9 @@
 FROM python:3.12-slim AS builder
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /usr/local/bin/uv
-ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=0
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=0
 
 WORKDIR /srv
 # Third-party packages first: this layer is rebuilt only when a lock or a pyproject changes.
@@ -22,7 +24,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 FROM python:3.12-slim
 
-ENV PATH="/srv/.venv/bin:$PATH"
+ENV PATH="/srv/.venv/bin:$PATH" \
+    UVICORN_HOST=0.0.0.0 \
+    UVICORN_PORT=8000 \
+    UVICORN_FACTORY=1
 RUN useradd --system --uid 10001 --no-create-home app
 
 WORKDIR /srv/services/plant-care
@@ -30,4 +35,4 @@ COPY --from=builder /srv/.venv /srv/.venv
 COPY services/plant-care .
 USER app
 EXPOSE 8000
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn --factory app.main:create_app --host 0.0.0.0 --port 8000"]
+CMD ["uvicorn", "app.main:create_app"]

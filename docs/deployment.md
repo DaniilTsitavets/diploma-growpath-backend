@@ -12,7 +12,7 @@ and follow this document. Facts below come from the code (`app/config.py`, `app/
 | Image | one per service, built from the repository root: `docker build -f services/<service>/Dockerfile .` |
 | Container port | `8000` (HTTP), the same for every service |
 | User | non-root, numeric UID `10001` (set in the Dockerfile; `runAsNonRoot` needs a numeric UID) |
-| Entry | the image `CMD` migrates and then starts `uvicorn`; on Kubernetes override it (see below) |
+| Entry | the image `CMD` only starts `uvicorn` (host, port and factory come from `UVICORN_*` variables in the image); it never migrates |
 | Writable paths | none required; mount an `emptyDir` on `/tmp` if `readOnlyRootFilesystem` is on |
 | Architecture | the release workflow publishes one multi-architecture tag (`linux/amd64` and `linux/arm64`), so Karpenter may pick either x86 or Graviton nodes |
 
@@ -33,13 +33,10 @@ alembic upgrade head                              # every service
 python -m app.seed                                # commerce only: catalog items and labels (idempotent)
 ```
 
-The image `CMD` runs the migration and then `uvicorn` in one shell command, which is what
-docker-compose uses locally. On Kubernetes override the command: run the lines above in a Job (one
-per release) and start the Deployment with:
-
-```
-uvicorn --factory app.main:create_app --host 0.0.0.0 --port 8000
-```
+The image `CMD` is `uvicorn app.main:create_app`; `UVICORN_HOST=0.0.0.0`, `UVICORN_PORT=8000` and
+`UVICORN_FACTORY=1` are set in the image, so no flags are needed. Migrations are never part of the
+image start: run the lines above in a Job (one per release). docker-compose adds them in front of
+`uvicorn` with its own `command` for local runs.
 
 plant-care needs a one-off knowledge-base import after its first start (without it
 `/v1/plants/{slug}` answers 404 and the care chat finds nothing): `python -m app.knowledge_import`
