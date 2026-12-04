@@ -21,8 +21,14 @@ COPY services/expert-consultation services/expert-consultation
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable --package expert-consultation
 
+# Debugger: its own stage, so debugpy never reaches the production image (`docker build --target debug`).
+FROM builder AS debug-venv
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --python /srv/.venv/bin/python debugpy
 
-FROM python:3.12-slim
+
+# What the production and the debug image share.
+FROM python:3.12-slim AS base
 
 ENV PATH="/srv/.venv/bin:$PATH" \
     UVICORN_HOST=0.0.0.0 \
@@ -31,6 +37,19 @@ ENV PATH="/srv/.venv/bin:$PATH" \
 RUN useradd --system --uid 10001 --no-create-home app
 
 WORKDIR /srv/services/expert-consultation
+
+
+# Debug image, started by compose.debug.yml. Not built by CI.
+FROM base AS debug
+COPY --from=debug-venv /srv/.venv /srv/.venv
+COPY services/expert-consultation .
+USER app
+EXPOSE 8000 5678
+CMD ["uvicorn", "app.main:create_app"]
+
+
+# Production image. It is the last stage, so a build without --target produces it.
+FROM base AS runtime
 COPY --from=builder /srv/.venv /srv/.venv
 COPY services/expert-consultation .
 USER app

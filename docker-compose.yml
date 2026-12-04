@@ -1,8 +1,21 @@
+# Local stack of GrowPath: four services, one PostgreSQL per service and LocalStack as the AWS stand-in.
+#
+# Networks (isolation):
+#   backend        services, LocalStack and kb-import; the only network with access to the internet.
+#   <svc>-db-net   one per service, `internal` (no route out): holds only that service and its database,
+#                  so a service cannot reach another service's database.
+# Volumes: one named volume per database, so the data survives `make down`; `make reset` removes it.
+#   A database password is applied when its volume is first created; after changing it in .env run `make reset`.
+# Limits and hardening of the application containers: read-only root filesystem (writable /tmp only), all
+# capabilities dropped, no privilege escalation, memory and CPU limits, restart unless stopped.
+# Images carry an explicit tag (IMAGE_TAG, default `dev`), never `latest`.
 name: growpath
 
 x-postgres: &postgres
   image: postgres:16.15-alpine
   restart: unless-stopped
+  mem_limit: 256m
+  cpus: 0.5
   healthcheck:
     test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
     interval: 5s
@@ -12,6 +25,11 @@ x-postgres: &postgres
 services:
   localstack:
     image: localstack/localstack:2026.10.6
+    restart: unless-stopped
+    mem_limit: 2g
+    cpus: 2.0
+    networks:
+      - backend
     ports:
       - "127.0.0.1:4566:4566"
     environment:
@@ -31,9 +49,23 @@ services:
       retries: 30
 
   commerce:
+    image: growpath/commerce:${IMAGE_TAG:-dev}
     build:
       context: .
       dockerfile: services/commerce/Dockerfile
+      target: runtime
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 1.0
+    networks:
+      - backend
+      - commerce-db-net
     command: ["sh", "-c", "alembic upgrade head && python -m app.seed && exec uvicorn app.main:create_app"]
     environment:
       COMMERCE_DATABASE_URL: postgresql+psycopg://commerce:${COMMERCE_DB_PASSWORD:?set COMMERCE_DB_PASSWORD}@commerce-db:5432/commerce
@@ -57,9 +89,23 @@ services:
       retries: 10
 
   entitlement:
+    image: growpath/entitlement:${IMAGE_TAG:-dev}
     build:
       context: .
       dockerfile: services/entitlement/Dockerfile
+      target: runtime
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 1.0
+    networks:
+      - backend
+      - entitlement-db-net
     command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:create_app"]
     environment:
       ENTITLEMENT_DATABASE_URL: postgresql+psycopg://entitlement:${ENTITLEMENT_DB_PASSWORD:?set ENTITLEMENT_DB_PASSWORD}@entitlement-db:5432/entitlement
@@ -83,9 +129,23 @@ services:
       retries: 10
 
   plant-care:
+    image: growpath/plant-care:${IMAGE_TAG:-dev}
     build:
       context: .
       dockerfile: services/plant-care/Dockerfile
+      target: runtime
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 1.0
+    networks:
+      - backend
+      - plant-care-db-net
     command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:create_app"]
     environment:
       PLANT_CARE_DATABASE_URL: postgresql+psycopg://plant_care:${PLANT_CARE_DB_PASSWORD:?set PLANT_CARE_DB_PASSWORD}@plant-care-db:5432/plant_care
@@ -139,9 +199,22 @@ services:
   # `make up`; run it with `make import-kb`. It needs internet access and only the plant-care database.
   kb-import:
     profiles: ["import"]
+    image: growpath/plant-care:${IMAGE_TAG:-dev}
     build:
       context: .
       dockerfile: services/plant-care/Dockerfile
+      target: runtime
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 1.0
+    networks:
+      - backend
+      - plant-care-db-net
     # An entrypoint, not a command: `compose run kb-import --dry-run` appends to an entrypoint
     # but would replace a command.
     entrypoint: ["python", "-m", "app.knowledge_import"]
@@ -156,9 +229,23 @@ services:
         condition: service_healthy
 
   expert-consultation:
+    image: growpath/expert-consultation:${IMAGE_TAG:-dev}
     build:
       context: .
       dockerfile: services/expert-consultation/Dockerfile
+      target: runtime
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 1.0
+    networks:
+      - backend
+      - expert-db-net
     command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:create_app"]
     environment:
       EXPERT_CONSULTATION_DATABASE_URL: postgresql+psycopg://expert:${EXPERT_DB_PASSWORD:?set EXPERT_DB_PASSWORD}@expert-db:5432/expert
@@ -194,24 +281,54 @@ services:
       POSTGRES_DB: commerce
       POSTGRES_USER: commerce
       POSTGRES_PASSWORD: ${COMMERCE_DB_PASSWORD:?set COMMERCE_DB_PASSWORD}
-
+    networks:
+      - commerce-db-net
+    volumes:
+      - commerce-db-data:/var/lib/postgresql/data
   entitlement-db:
     <<: *postgres
     environment:
       POSTGRES_DB: entitlement
       POSTGRES_USER: entitlement
       POSTGRES_PASSWORD: ${ENTITLEMENT_DB_PASSWORD:?set ENTITLEMENT_DB_PASSWORD}
-
+    networks:
+      - entitlement-db-net
+    volumes:
+      - entitlement-db-data:/var/lib/postgresql/data
   plant-care-db:
     <<: *postgres
     environment:
       POSTGRES_DB: plant_care
       POSTGRES_USER: plant_care
       POSTGRES_PASSWORD: ${PLANT_CARE_DB_PASSWORD:?set PLANT_CARE_DB_PASSWORD}
-
+    networks:
+      - plant-care-db-net
+    volumes:
+      - plant-care-db-data:/var/lib/postgresql/data
   expert-db:
     <<: *postgres
     environment:
       POSTGRES_DB: expert
       POSTGRES_USER: expert
       POSTGRES_PASSWORD: ${EXPERT_DB_PASSWORD:?set EXPERT_DB_PASSWORD}
+    networks:
+      - expert-db-net
+    volumes:
+      - expert-db-data:/var/lib/postgresql/data
+
+networks:
+  backend: {}
+  commerce-db-net:
+    internal: true
+  entitlement-db-net:
+    internal: true
+  plant-care-db-net:
+    internal: true
+  expert-db-net:
+    internal: true
+
+volumes:
+  commerce-db-data: {}
+  entitlement-db-data: {}
+  plant-care-db-data: {}
+  expert-db-data: {}
