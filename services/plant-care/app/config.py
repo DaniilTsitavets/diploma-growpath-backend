@@ -82,6 +82,14 @@ class Settings(BaseSettings):
     model_max_attempts: int = 2
     model_retry_base_delay_seconds: float = 0.2
     model_retry_max_delay_seconds: float = 1.0
+    # Throttled calls wait longer before a retry: provider limits refill over seconds.
+    model_throttle_max_attempts: int = Field(default=3, ge=1)
+    model_throttle_retry_base_delay_seconds: float = Field(default=1.0, ge=0)
+    model_throttle_retry_max_delay_seconds: float = Field(default=4.0, ge=0)
+    # Calls a minute this process may make to the model; 0 means no limit. Set it to the account
+    # quota divided by the replicas (Amazon Nova 2 Lite: 20 a minute through the EU profile).
+    model_requests_per_minute: int = Field(default=0, ge=0)
+    model_rate_limit_wait_seconds: float = Field(default=10.0, gt=0)
     model_breaker_failure_threshold: int = 5
     model_breaker_reset_seconds: float = 30.0
     model_bulkhead_size: int = 4

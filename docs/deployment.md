@@ -109,6 +109,8 @@ default in code is `us-east-1`, so `<PREFIX>AWS_REGION=eu-north-1` is required f
 | plant-care | `BEDROCK_MAX_OUTPUT_TOKENS` | no | output limit including reasoning tokens (default `8000`) |
 | plant-care | `DIAGNOSIS_SAMPLES` | no | parallel model calls per diagnosis (default `1`; `3` in production, still one AI quota unit) |
 | plant-care | `MODEL_TIMEOUT_SECONDS` | no | read timeout of a model call (default `30`); the API Gateway integration limit must be above it |
+| plant-care | `MODEL_REQUESTS_PER_MINUTE` | no | calls a minute one replica may make to the model (default `0`, no limit). Set it to the account quota divided by the replicas: Amazon Nova 2 Lite through the `eu.` profile allows **20 requests a minute** per account and that quota cannot be raised (the `global.` profile can be, but routes outside the EU), and a diagnosis makes `DIAGNOSIS_SAMPLES` calls. A call that would wait longer than `MODEL_RATE_LIMIT_WAIT_SECONDS` (default `10`) degrades at once |
+| plant-care | `MODEL_THROTTLE_MAX_ATTEMPTS`, `MODEL_THROTTLE_RETRY_BASE_DELAY_SECONDS`, `MODEL_THROTTLE_RETRY_MAX_DELAY_SECONDS` | no | retries of a throttled call (defaults `3`, `1`, `4`); throttling never opens the circuit breaker |
 | plant-care | `PHOTOS_BUCKET` | no | photo bucket name (default `growpath-photos`) |
 | plant-care | `RETRIEVER_PROVIDER` | no | `bedrock_kb` in production (`pg` is the default: PostgreSQL full-text search) |
 | plant-care | `KB_ID` | no | Bedrock Knowledge Base id; required with `bedrock_kb`, also read by the export job |

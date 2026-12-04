@@ -9,7 +9,7 @@ from app.llm.guard import ModelGuard
 from app.llm.mock import MockTransport
 from app.llm.openrouter import OpenRouterTransport
 from app.llm.transport import ModelTransport
-from app.resilience import CircuitBreaker, RetryPolicy
+from app.resilience import CircuitBreaker, RateLimiter, RetryPolicy
 from app.service.diagnosis_model import DiagnosisModel, PhotoReader
 from app.service.model import ModelEffort
 
@@ -23,7 +23,21 @@ def create_model_guard(settings: Settings) -> ModelGuard:
         settings.model_retry_base_delay_seconds,
         settings.model_retry_max_delay_seconds,
     )
-    return ModelGuard(breaker, retry, settings.model_bulkhead_size)
+    throttle_retry = RetryPolicy(
+        settings.model_throttle_max_attempts,
+        settings.model_throttle_retry_base_delay_seconds,
+        settings.model_throttle_retry_max_delay_seconds,
+    )
+    rate_limiter = (
+        RateLimiter(
+            settings.model_requests_per_minute,
+            settings.diagnosis_samples,
+            settings.model_rate_limit_wait_seconds,
+        )
+        if settings.model_requests_per_minute
+        else None
+    )
+    return ModelGuard(breaker, retry, settings.model_bulkhead_size, throttle_retry, rate_limiter)
 
 
 def create_transport(

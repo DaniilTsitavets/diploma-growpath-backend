@@ -9,7 +9,12 @@ from pydantic import SecretStr
 from app.llm.bedrock import BedrockTransport
 from app.llm.mock import MockTransport
 from app.llm.openrouter import OpenRouterTransport
-from app.llm.transport import ModelPrompt, PermanentModelError, TransientModelError
+from app.llm.transport import (
+    ModelPrompt,
+    ModelThrottled,
+    PermanentModelError,
+    TransientModelError,
+)
 from app.service.consensus import decide
 from app.service.diagnosis_answer import parse_answer
 from app.service.diagnosis_model import Image
@@ -70,10 +75,15 @@ def test_openrouter_sends_a_temperature_only_when_one_is_asked_for(
         assert seen[0]["temperature"] == temperature
 
 
-@pytest.mark.parametrize("status", [408, 429, 500, 503])
-def test_openrouter_throttling_and_server_errors_are_transient(status: int):
+@pytest.mark.parametrize("status", [408, 500, 503])
+def test_openrouter_timeouts_and_server_errors_are_transient(status: int):
     with pytest.raises(TransientModelError):
         openrouter(lambda request: httpx.Response(status)).complete(PROMPT, ModelEffort.MEDIUM)
+
+
+def test_openrouter_a_rate_limit_answer_is_throttling():
+    with pytest.raises(ModelThrottled):
+        openrouter(lambda request: httpx.Response(429)).complete(PROMPT, ModelEffort.MEDIUM)
 
 
 @pytest.mark.parametrize("status", [400, 401, 404])
@@ -218,9 +228,17 @@ def test_bedrock_reasoning_blocks_are_not_part_of_the_answer():
     assert bedrock(client).complete(PROMPT, ModelEffort.MEDIUM) == "A"
 
 
-@pytest.mark.parametrize("code", ["ThrottlingException", "ModelTimeoutException"])
-def test_bedrock_throttling_is_transient(code: str):
+@pytest.mark.parametrize("code", ["ModelTimeoutException", "ServiceUnavailableException"])
+def test_bedrock_timeouts_and_unavailability_are_transient(code: str):
     with pytest.raises(TransientModelError):
+        bedrock(StubBedrock(error=client_error(code))).complete(PROMPT, ModelEffort.MEDIUM)
+
+
+@pytest.mark.parametrize(
+    "code", ["ThrottlingException", "ServiceQuotaExceededException", "TooManyRequestsException"]
+)
+def test_bedrock_rate_and_quota_limits_are_throttling(code: str):
+    with pytest.raises(ModelThrottled):
         bedrock(StubBedrock(error=client_error(code))).complete(PROMPT, ModelEffort.MEDIUM)
 
 
