@@ -13,6 +13,14 @@ class TransientModelError(ModelCallFailed):
     """Timeout, connection error, throttling or a 5xx answer: worth one more try."""
 
 
+class ModelThrottled(ModelCallFailed):
+    """The provider refused the call because a rate or quota limit was hit.
+
+    Not a TransientModelError: it is retried with its own, longer pauses and it does not count
+    against the circuit breaker, because the model itself is healthy.
+    """
+
+
 class PermanentModelError(ModelCallFailed):
     """The provider rejected the request or answered in an unusable shape."""
 

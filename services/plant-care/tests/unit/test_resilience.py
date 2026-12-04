@@ -1,6 +1,14 @@
 import pytest
 
-from app.resilience import BreakerState, CircuitBreaker, CircuitOpen, RetryPolicy, retry_with_jitter
+from app.resilience import (
+    BreakerState,
+    CircuitBreaker,
+    CircuitOpen,
+    RateLimiter,
+    RateLimitExceeded,
+    RetryPolicy,
+    retry_with_jitter,
+)
 
 
 class Boom(Exception):
@@ -158,3 +166,36 @@ def test_other_exceptions_are_not_retried():
         retry_with_jitter(refuse, RetryPolicy(3, 0.1, 1), (Boom,), sleep=lambda _: None)
 
     assert len(calls) == 1
+
+
+def test_an_ignored_exception_counts_as_healthy_even_when_it_is_also_counted():
+    breaker = CircuitBreaker("x", 1, 60)
+
+    class Throttled(Exception):
+        pass
+
+    for _ in range(3):
+        with pytest.raises(Throttled):
+            breaker.call(lambda: (_ for _ in ()).throw(Throttled()), (Exception,), (Throttled,))
+
+    assert breaker.state.value == "closed"
+
+
+def test_the_rate_limiter_allows_a_burst_then_waits_for_refills():
+    now = [0.0]
+    sleeps: list[float] = []
+    limiter = RateLimiter(60, 2, max_wait_seconds=10, clock=lambda: now[0], sleep=sleeps.append)
+
+    limiter.acquire()
+    limiter.acquire()
+    assert sleeps == []
+    limiter.acquire()
+    assert sleeps == [1.0]
+
+
+def test_the_rate_limiter_refuses_a_wait_over_the_maximum():
+    limiter = RateLimiter(6, 1, max_wait_seconds=5, clock=lambda: 0.0, sleep=lambda _: None)
+    limiter.acquire()
+
+    with pytest.raises(RateLimitExceeded):
+        limiter.acquire()
