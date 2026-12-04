@@ -144,6 +144,9 @@ class SqlAlchemyKnowledgeRepository:
                 KbDocumentModel.slug,
                 KbDocumentModel.title,
                 KbDocumentModel.species,
+                KbDocumentModel.source_title,
+                KbDocumentModel.source_url,
+                KbDocumentModel.license,
                 KbSectionModel.heading,
                 KbSectionModel.body,
             )

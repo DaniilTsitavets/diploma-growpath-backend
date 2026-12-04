@@ -43,6 +43,9 @@ class ExportSection:
     document_slug: str
     document_title: str
     species: str | None
+    source_title: str
+    source_url: str
+    license: str | None
     heading: str
     body: str
 

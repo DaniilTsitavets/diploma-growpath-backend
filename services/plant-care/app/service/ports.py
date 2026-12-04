@@ -216,6 +216,17 @@ class KnowledgeRepository(Protocol):
         ...
 
 
+class KnowledgeRetriever(Protocol):
+    def search(self, question: str, species: str, limit: int) -> list[RetrievedSection]:
+        """Sections relevant to the question, best first, at most `limit`.
+
+        Only sections of the species (case-insensitive) and general ones are searched; weak
+        matches are left out, so an unrelated question finds nothing. Raises Unavailable when
+        the knowledge base cannot answer.
+        """
+        ...
+
+
 class PlantProfileRepository(Protocol):
     def sync_profile(self, profile: PlantProfile) -> SyncResult:
         """Create the profile, replace it when its content changed, or do nothing.
