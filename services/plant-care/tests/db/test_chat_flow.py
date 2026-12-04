@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.models import ChatTurnModel, ChatTurnSourceModel
 from app.repository.unit_of_work import SqlAlchemyUnitOfWork
+from app.retrieval.pg import PgKnowledgeRetriever
 from app.service.chat import ChatService
 from app.service.chat_model import ChatOutcome, NewChatTurn
 from app.service.diagnosis_model import ModelUnavailable
@@ -62,7 +63,15 @@ def service_for(
 
     def build(model: FakeChatModel) -> ChatService:
         return ChatService(
-            unit_of_work, quota, model, EffortPolicy(StaticTiers(Tier.STARTER)), 4, 0.8, 3, 20, 100
+            unit_of_work,
+            quota,
+            model,
+            EffortPolicy(StaticTiers(Tier.STARTER)),
+            PgKnowledgeRetriever(unit_of_work, 0.8),
+            4,
+            3,
+            20,
+            100,
         )
 
     return build

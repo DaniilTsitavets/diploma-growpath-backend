@@ -7,6 +7,7 @@ assessed against the **Microservices** criterion: four business services, one da
 Gateway, and a message broker, all started with one command.
 
 - Architecture, decomposition rationale, diagrams: [`docs/architecture.md`](docs/architecture.md)
+- Current architecture diagrams (request path, events, AI and knowledge base, deployment, local run): [diagrams.net](https://app.diagrams.net/#G1h2X2_9vnHIsQTeWAgH4zLdm0ft9QV_U8%23%7B%22pageId%22%3A%22GvNZtRUOAOG0P9mNd5n6%22%7D)
 - Script of the live walkthrough: [`docs/demo-script.md`](docs/demo-script.md)
 - Contracts: [`contracts/`](contracts) (OpenAPI per service, AsyncAPI for events)
 
@@ -77,7 +78,7 @@ plant-care calls the vision model through an adapter selected by `PLANT_CARE_MOD
 |---|---|
 | `mock` (default in `.env.example`) | Deterministic answers, no network or key; `PLANT_CARE_MODEL_MOCK_BEHAVIOR` (`complete`, `clarify`, `unavailable`, `malformed`, ...) scripts a specific outcome. Use it for demos and to show failures |
 | `openrouter` | Live answers; needs `PLANT_CARE_OPENROUTER_API_KEY` and `PLANT_CARE_OPENROUTER_MODEL` in `.env` (never committed) |
-| `bedrock` | Production target (`PLANT_CARE_BEDROCK_MODEL_ID`); the adapter exists, but the local compose stack does not pass the Bedrock settings because this repository never calls real AWS |
+| `bedrock` | Production: Amazon Nova 2 Lite through the Converse API (`PLANT_CARE_BEDROCK_MODEL_ID`, `eu.amazon.nova-2-lite-v1:0`). The answer is a forced tool call whose schema is the answer model, reasoning effort is configurable (`off`, `low`, `medium`, `high`; `low` by default) and `PLANT_CARE_DIAGNOSIS_SAMPLES=3` runs three parallel samples whose agreement decides whether one cause dominates. The local compose stack does not pass the Bedrock settings because it never calls real AWS |
 
 The demo prints which provider is active. With a live provider the diagnosis outcome depends on the model
 and on network conditions; a failure shows as the `degraded` fallback, which is also what the architecture
@@ -87,8 +88,11 @@ promises (see below).
 
 The care chat in plant-care answers from a knowledge base held in the plant-care database
 (`kb_documents`, `kb_sections`). Its content is open data from [PlantSolve](https://www.plantsolve.com/):
-15 plants (the list is `services/plant-care/app/knowledge_import/plantsolve_plants.txt`) and 5 problem
-records, fetched from the static JSON API `https://www.plantsolve.com/api/v1/`. The same import fills the plant
+15 plants (the list is `services/plant-care/app/knowledge_import/plantsolve_plants.txt`), 5 problem
+records and 143 blog articles about plant care and problems (the list is `plantsolve_blogs.txt`: business,
+services, buying, styling, hydroponics, garden beds and moving articles were left out), fetched from the static
+JSON API `https://www.plantsolve.com/api/v1/`. The import makes one request every two seconds, so the first run
+takes about six minutes. The same import fills the plant
 profiles served by the public `GET /v1/plants/{slug}`; the plants file maps the PlantSolve slug, our slug and the
 species, and the species must match `plant_species` of the catalog pack. `make up` runs the import (and the image
 upload) after the stack is healthy; if it could not (no internet, no `uv`), run `make import-kb` yourself. Until it
@@ -125,22 +129,28 @@ The service never waits for either, and an empty knowledge base does not fail re
 manifests are in this repository (EKS is out of scope here); this paragraph describes how the same
 container would be run.
 
-**Planned: vector retrieval (S3 Vectors).** Retrieval will move from PostgreSQL full-text search to
-Amazon S3 Vectors with Bedrock embeddings, because the corpus grows beyond the plant and problem records. It
-is decided, not built: the code described above is unchanged until it lands. Decisions so far:
+**Production: Bedrock Knowledge Base.** In production the chat retrieves from an Amazon Bedrock Knowledge Base
+whose vectors live in Amazon S3 Vectors (Titan Text Embeddings V2, 1024 dimensions, cosine). The adapter is chosen
+with `PLANT_CARE_RETRIEVER_PROVIDER`: `pg` (default, the PostgreSQL full-text search above) or `bedrock_kb`
+(needs `PLANT_CARE_KB_ID`). `bedrock_kb` calls `Retrieve` (never `RetrieveAndGenerate`: the answer is built by
+the service itself, so the answer schema, the list of used sections and the citation check stay ours), filters
+on the plant species of the journal plus general sections, and drops matches scoring below
+`PLANT_CARE_CHAT_KB_MIN_SCORE` (0.7: unrelated questions scored about 0.55 and relevant ones 0.85 and above in a
+probe, a small sample to be recalibrated). When the knowledge base does not answer the chat returns `503`
+before any quota is reserved.
 
-- Corpus: the 15 catalog plants and 5 problem records already imported, plus the PlantSolve blog articles
-  (`/api/v1/blogs/`, CC BY 4.0 per post, about 185 posts). Only articles about plant care and plant problems
-  are taken (categories such as business, services and hydroponics are left out).
-- The link from a problem record to blog posts is broad (118 of 185 posts for overwatering), so it is stored
-  only as a weak `problem_slug` tag, never used as a filter.
-- PostgreSQL stays the source of truth (documents, sections, hashes, citations); the vectors are an index
-  keyed by a stable section id, so a repeated import overwrites instead of duplicating.
-- Every chunk keeps its source name, licence and URL, and the rule "no used source means `not_in_kb`" stays.
-  The relevance threshold (`PLANT_CARE_CHAT_MIN_RANK`, a `ts_rank` scale today) has to be recalibrated for the
-  similarity score.
-- The import command and image stay the same (`python -m app.knowledge_import`); it gains an embedding and
-  upsert step and needs Bedrock and S3 Vectors access besides the database.
+`python -m app.knowledge_export` copies the sections from the database to the documents bucket (one text
+object and one metadata file per section) and starts an ingestion job. It sends only objects that changed
+(compared by ETag), starts no job when nothing changed, and the knowledge base embeds only new or changed
+documents, so a repeated run is cheap. Each metadata file carries the species and the citation fields
+(title, heading, URL, source, licence) and must stay under 1024 bytes, which the knowledge base enforces by
+silently ignoring a larger file; the exporter shortens titles and headings to fit and refuses a section whose
+URL does not. It needs `PLANT_CARE_KB_DOCUMENTS_BUCKET`, `PLANT_CARE_KB_ID` and `PLANT_CARE_KB_DATA_SOURCE_ID`
+besides the database, and is not part of `make up` (the local stack never calls real AWS).
+
+PostgreSQL still holds the sections as the staging copy that the exporter reads. Moving the import to write the
+documents straight to S3, and dropping `kb_documents`, `kb_sections` and the `pg` adapter, is decided and not
+built yet.
 
 ### Catalog images
 
@@ -195,7 +205,7 @@ file is out of date with the app.
 |---|---|---|---|
 | At least 3 business services with separate domains | Done (4) | [`services/`](services); rationale in [`docs/architecture.md`](docs/architecture.md#3-decomposition-rationale) | `docker compose ps` |
 | Own database per service | Done | One Postgres container per service in [`docker-compose.yml`](docker-compose.yml); Alembic migrations in `services/*/migrations`; no cross-service access | `docker compose ps` shows four `*-db` containers |
-| Architecture diagram, decomposition rationale, deployment diagram | Done | [`docs/architecture.md`](docs/architecture.md) (context, deployment, sequence diagrams) | |
+| Architecture diagram, decomposition rationale, deployment diagram | Done | [`docs/architecture.md`](docs/architecture.md) (context, deployment, sequence diagrams); the current diagrams are on [diagrams.net](https://app.diagrams.net/#G1h2X2_9vnHIsQTeWAgH4zLdm0ft9QV_U8%23%7B%22pageId%22%3A%22GvNZtRUOAOG0P9mNd5n6%22%7D) | |
 | Service contracts | Done | [`contracts/openapi/`](contracts/openapi) (4 files), [`contracts/asyncapi/growpath-events.yaml`](contracts/asyncapi/growpath-events.yaml); contract tests `services/*/tests/unit/test_contracts.py`, `test_event_contracts.py` | `make test-unit` |
 | Health endpoints | Done | `/health/live` and `/health/ready` in every service (`app/api/health.py`); ready checks the database and the consumed SQS queues | `make verify` (section 9), demo act 0 |
 | Logs with correlation ID | Done | JSON logs from [`libs/observability`](libs/observability); gateway `$context.requestId` becomes `X-Correlation-Id`, forwarded in HTTP calls and SNS attributes | Demo act 4 prints one id across three services; or `docker compose logs` and `jq` ([how](docs/architecture.md#9-observability)) |

@@ -105,6 +105,14 @@ class Settings(BaseSettings):
     chat_top_k: int = Field(default=4, ge=1, le=4)
     # Minimum ts_rank_cd of a full-text match to count as relevant; see docs/chat-retrieval.md.
     chat_min_rank: float = Field(default=0.8, ge=0)
+    retriever_provider: Literal["pg", "bedrock_kb"] = "pg"
+    kb_id: str | None = None
+    # Minimum score of a Knowledge Base match; its scale differs from `chat_min_rank`.
+    # Unrelated questions scored about 0.55 and relevant ones 0.85 and above in a probe.
+    chat_kb_min_score: float = Field(default=0.7, ge=0, le=1)
+    # Results asked for, so that chunks of one section still leave `chat_top_k` sections.
+    kb_candidates: int = Field(default=12, ge=1, le=100)
+    kb_timeout_seconds: float = Field(default=5.0, gt=0)
     chat_history_turns: int = Field(default=3, ge=0)
     chat_history_answer_chars: int = Field(default=1000, ge=1)
     chat_model_timeout_seconds: float = Field(default=8.0, gt=0)
@@ -139,6 +147,8 @@ class Settings(BaseSettings):
                 raise ValueError("PLANT_CARE_OPENROUTER_API_KEY is required for openrouter")
             if not self.openrouter_model:
                 raise ValueError("PLANT_CARE_OPENROUTER_MODEL is required for openrouter")
+        if self.retriever_provider == "bedrock_kb" and not self.kb_id:
+            raise ValueError("PLANT_CARE_KB_ID is required for the bedrock_kb retriever")
         if self.model_provider == "bedrock" and not self.bedrock_model_id:
             raise ValueError("PLANT_CARE_BEDROCK_MODEL_ID is required for bedrock")
         return self
