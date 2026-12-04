@@ -44,6 +44,15 @@ own `entitlement` and `expert-consultation` containers and restore them even whe
 Each service has its own PostgreSQL 16 container (`commerce-db`, `entitlement-db`, `plant-care-db`,
 `expert-db`; not published to the host). The service ports are for health checks and debugging.
 
+### Containers
+
+Every service has its own Dockerfile (multi-stage, non-root, about 270 MB), and the stack runs from one compose file:
+the database data lives in named volumes (`make down` keeps it, `make reset` deletes it), each database sits on a
+private network shared with its service only, and the application containers have a read-only root filesystem,
+dropped capabilities, memory and CPU limits and a restart policy. `make up-debug` starts the services under
+`debugpy` (see `compose.debug.yml`). The host needs Docker with about 2 CPUs and 4 GiB of memory (6 GiB recommended).
+Images, containers, variables, metrics and the table of the criterion are in [`CONTAINERIZATION.md`](CONTAINERIZATION.md).
+
 The product API is reached **through the gateway** (LocalStack API Gateway, REST API `growpath-gateway`,
 stage `v1`), with a Cognito ID token in the `Authorization` header (three read-only routes are public, see below):
 
