@@ -12,6 +12,7 @@ from app.llm.transport import ModelTransport
 from app.resilience import CircuitBreaker, RetryPolicy
 from app.service.diagnosis_model import DiagnosisModel, PhotoReader
 from app.service.model import ModelEffort
+from app.service.ports import KnowledgeRetriever
 
 
 def create_model_guard(settings: Settings) -> ModelGuard:
@@ -77,8 +78,15 @@ def create_transport(
 
 
 def create_diagnosis_model(
-    settings: Settings, photos: PhotoReader, guard: ModelGuard | None = None
+    settings: Settings,
+    photos: PhotoReader,
+    guard: ModelGuard | None = None,
+    retriever: KnowledgeRetriever | None = None,
 ) -> DiagnosisModel:
     return LlmDiagnosisModel(
-        create_transport(settings), guard or create_model_guard(settings), photos
+        create_transport(settings),
+        guard or create_model_guard(settings),
+        photos,
+        retriever,
+        settings.diagnosis_kb_sections,
     )
