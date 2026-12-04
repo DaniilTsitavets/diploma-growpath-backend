@@ -10,6 +10,7 @@ from growpath_observability import configure_logging
 from sqlalchemy.orm import sessionmaker
 
 from app.db import create_engine_for_url
+from app.knowledge_import.blogs import read_blog_slugs
 from app.knowledge_import.convert import ConversionError
 from app.knowledge_import.label_export import export_catalog_labels
 from app.knowledge_import.plants import read_plant_entries
@@ -21,6 +22,7 @@ from app.repository.unit_of_work import SqlAlchemyUnitOfWork
 logger = logging.getLogger(__name__)
 
 DEFAULT_PLANTS_FILE = Path(__file__).with_name("plantsolve_plants.txt")
+DEFAULT_BLOGS_FILE = Path(__file__).with_name("plantsolve_blogs.txt")
 
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -36,6 +38,12 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         type=Path,
         default=DEFAULT_PLANTS_FILE,
         help="lines of `plantsolve-slug | our-slug | Species`",
+    )
+    parser.add_argument(
+        "--blogs-file",
+        type=Path,
+        default=DEFAULT_BLOGS_FILE,
+        help="PlantSolve blog slugs to import, one per line",
     )
     parser.add_argument(
         "--pause", type=float, default=None, help="seconds between requests (default from settings)"
@@ -56,6 +64,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     settings = ImportSettings()
     configure_logging(settings.service_name, settings.log_level)
     plants = read_plant_entries(args.plants_file)
+    blogs = read_blog_slugs(args.blogs_file)
     engine = create_engine_for_url(settings.database_url)
     try:
         with create_http_client(settings.kb_import_timeout_seconds) as client:
@@ -65,6 +74,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 plants,
                 lambda: datetime.now(UTC).date(),
                 args.dry_run,
+                blogs,
             )
             report = runner.run()
     except SourceError as error:

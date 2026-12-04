@@ -36,6 +36,8 @@ class KnowledgeSource(Protocol):
 
     def relationships(self) -> list[Mapping[str, Any]]: ...
 
+    def blog(self, slug: str) -> Mapping[str, Any]: ...
+
 
 @dataclass(frozen=True)
 class FetchPolicy:
@@ -98,6 +100,9 @@ class PlantSolveSource:
 
     def relationships(self) -> list[Mapping[str, Any]]:
         return self._get_list("relationships.json")
+
+    def blog(self, slug: str) -> Mapping[str, Any]:
+        return self._get_object(f"blogs/{_checked_slug(slug)}.json")
 
     def _get_object(self, path: str) -> Mapping[str, Any]:
         data = self._get_json(path)

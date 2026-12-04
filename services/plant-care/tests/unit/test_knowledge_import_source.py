@@ -64,16 +64,18 @@ def test_a_plant_is_fetched_over_https_from_the_allowed_host_with_an_identifying
 
 
 def test_each_endpoint_has_its_own_path_and_shape():
-    harness = serving(ok([]), ok({"slug": "overwatering"}), ok([]))
+    harness = serving(ok([]), ok({"slug": "overwatering"}), ok([]), ok({"slug": "thrips"}))
 
     harness.source.problems_index()
     harness.source.problem("overwatering")
     harness.source.relationships()
+    harness.source.blog("thrips")
 
     assert [request.url.path for request in harness.requests] == [
         "/api/v1/problems/index.json",
         "/api/v1/problems/overwatering.json",
         "/api/v1/relationships.json",
+        "/api/v1/blogs/thrips.json",
     ]
 
 

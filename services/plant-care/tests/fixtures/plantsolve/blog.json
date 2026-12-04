@@ -1,0 +1,30 @@
+{
+  "slug": "thrips-on-houseplants",
+  "id": "blog-thrips-on-houseplants",
+  "entityType": "blog",
+  "category": "Plant Problems",
+  "h1": "Thrips on Houseplants: How to Identify and Treat Them",
+  "seoTitle": "Thrips on Houseplants",
+  "quickAnswer": "Thrips leave silver streaks and black specks. Treat leaves and soil, and repeat weekly.",
+  "keyTakeaways": [
+    "Look for silvery streaking and tiny black specks on leaves.",
+    "Treat both foliage and soil, since thrips pupate below the surface."
+  ],
+  "content": "<p>Thrips are tiny insects that are often mistaken for something else.</p><h2>How to Identify Thrips</h2><p>Tap a branch over white paper.</p><ul><li>Silver streaks</li><li>Curled new leaves</li></ul><h2>Treatment <b>Options</b></h2><h3>Step 1</h3><p>Isolate the plant.</p><table><tr><th>Method</th><th>Frequency</th></tr><tr><td>Insecticidal soap</td><td>Weekly</td></tr></table>",
+  "faq": [
+    {
+      "question": "How do I know if my plant has thrips?",
+      "answer": "Hold white paper under a branch and tap it three times."
+    },
+    {
+      "question": "",
+      "answer": "An answer without a question is dropped."
+    }
+  ],
+  "canonicalUrl": "https://www.plantsolve.com/blog/thrips-on-houseplants/",
+  "citation": {
+    "source": "PlantSolve",
+    "canonicalUrl": "https://www.plantsolve.com/blog/thrips-on-houseplants/",
+    "license": "CC BY 4.0"
+  }
+}
