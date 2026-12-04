@@ -27,6 +27,7 @@ class FakeSource:
             "overwatering": load_fixture("overwatering"),
             "root-rot": {**load_fixture("overwatering"), "name": "Root rot", "slug": "root-rot"},
         }
+        self.blogs: dict[str, Mapping[str, Any]] = {"thrips-on-houseplants": load_fixture("blog")}
         self.index = load_fixture("problems_index")
         self.relationship_rows = load_fixture("relationships")
         self.broken: set[str] = set()
@@ -45,6 +46,13 @@ class FakeSource:
         if slug not in self.problems:
             raise NotFound(slug)
         return copy.deepcopy(self.problems[slug])
+
+    def blog(self, slug: str) -> Mapping[str, Any]:
+        if slug in self.broken:
+            raise SourceError(f"{slug}: HTTP 500")
+        if slug not in self.blogs:
+            raise NotFound(slug)
+        return copy.deepcopy(self.blogs[slug])
 
     def relationships(self) -> list[Mapping[str, Any]]:
         return copy.deepcopy(self.relationship_rows)

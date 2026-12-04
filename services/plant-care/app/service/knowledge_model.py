@@ -36,6 +36,21 @@ class DocumentDraft:
 
 
 @dataclass(frozen=True)
+class ExportSection:
+    """A stored section with what the vector index needs to know about its document."""
+
+    id: uuid.UUID
+    document_slug: str
+    document_title: str
+    species: str | None
+    source_title: str
+    source_url: str
+    license: str | None
+    heading: str
+    body: str
+
+
+@dataclass(frozen=True)
 class RetrievedSection:
     id: uuid.UUID
     document_title: str

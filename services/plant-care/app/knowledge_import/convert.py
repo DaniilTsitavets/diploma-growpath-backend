@@ -25,6 +25,7 @@ DEFAULT_LICENSE = "CC BY 4.0"
 DATASET_URL = f"https://{ALLOWED_HOST}/dataset/"
 PLANT_PREFIX = "plantsolve-"
 PROBLEM_PREFIX = "plantsolve-problem-"
+BLOG_PREFIX = "plantsolve-blog-"
 
 MAX_SLUG = 64
 MAX_TITLE = 200
@@ -41,6 +42,9 @@ MAX_FAQ_QUESTION = 200
 MAX_FAQ_HEADING = 120
 
 _TAG = re.compile(r"<[^>]*>")
+_H2 = re.compile(r"<h2[^>]*>(.*?)</h2>", re.DOTALL | re.IGNORECASE)
+_LINE_BREAK = re.compile(r"</(?:p|li|tr|h3)>|<br\s*/?>|<h3[^>]*>", re.IGNORECASE)
+_CELL_GAP = re.compile(r"</t[dh]>\s*(?=<t[dh])", re.IGNORECASE)
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 _INLINE_SPACE = re.compile(r"[^\S\n]+")
 _AROUND_NEWLINE = re.compile(r" ?\n ?")
@@ -207,6 +211,62 @@ def convert_problem(
         sections=sections,
         imported_on=imported_on,
     )
+
+
+def blog_document_slug(slug: str) -> str:
+    """A long blog slug is cut and gets a digest of the whole one, so documents stay unique."""
+    room = MAX_SLUG - len(BLOG_PREFIX)
+    if len(slug) <= room:
+        return f"{BLOG_PREFIX}{slug}"
+    digest = hashlib.sha256(slug.encode()).hexdigest()[:8]
+    return f"{BLOG_PREFIX}{slug[: room - 9].rstrip('-')}-{digest}"
+
+
+def convert_blog(record: Mapping[str, Any], slug: str, imported_on: date) -> DocumentDraft:
+    """A blog article becomes a general document: quick answer, takeaways, its parts and its FAQ."""
+    _require_record_of(record, slug)
+    title = clean_line(_text(record.get("h1") or record.get("seoTitle")))
+    if not title:
+        raise ConversionError("the article has no title")
+    citation = _mapping(record.get("citation"))
+    url = record.get("canonicalUrl") or citation.get("canonicalUrl")
+    sections = _Sections()
+    sections.add("Quick answer", _text(record.get("quickAnswer")))
+    takeaways = _takeaways(record.get("keyTakeaways")) or ()
+    sections.add("Key takeaways", _bullets(takeaways))
+    for heading, body in _blog_sections(_text_markup(record.get("content"))):
+        sections.add(heading, body)
+    for entry in _faq(record.get("faq")) or ():
+        sections.add(f"FAQ: {_shorten(entry.question, MAX_FAQ_HEADING)}", entry.answer)
+    return _document(
+        slug=blog_document_slug(slug),
+        title=f"{_shorten(title, MAX_TITLE - 12)} (PlantSolve)",
+        species=None,
+        source_title=f"PlantSolve: {_shorten(title, MAX_SOURCE_TITLE - 12)}",
+        source_url=_valid_url(url or DATASET_URL),
+        license=_valid_license(citation.get("license") or DEFAULT_LICENSE),
+        sections=sections,
+        imported_on=imported_on,
+    )
+
+
+def _text_markup(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _blog_sections(markup: str) -> list[tuple[str, str]]:
+    """Cuts the article at its h2 headings; what comes before the first one is the overview."""
+    parts = _H2.split(markup)
+    sections = [("Overview", _structured(parts[0]))]
+    sections += [
+        (heading, _structured(body)) for heading, body in zip(parts[1::2], parts[2::2], strict=True)
+    ]
+    return sections
+
+
+def _structured(markup: str) -> str:
+    """Keeps paragraphs, list items, table rows and cells apart once the tags are stripped."""
+    return _LINE_BREAK.sub("\n", _CELL_GAP.sub(" | ", markup))
 
 
 class _Sections:

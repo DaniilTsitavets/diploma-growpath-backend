@@ -1,4 +1,8 @@
+import pytest
+
 from app.main import create_app
+from app.retrieval.bedrock_kb import BedrockKnowledgeRetriever
+from app.retrieval.pg import PgKnowledgeRetriever
 from tests.unit.fake_queue import FakeQueue
 from tests.unit.fake_storage import FakePhotoStorage
 from tests.unit.settings import make_settings
@@ -20,12 +24,27 @@ def test_the_chat_is_built_from_the_settings():
     )
 
     service = app.state.chat_service
-    assert (service._top_k, service._min_rank, service._history_turns, service._max_page_size) == (
-        2,
-        1.5,
-        1,
-        7,
+    assert (service._top_k, service._history_turns, service._max_page_size) == (2, 1, 7)
+    assert isinstance(service._retriever, PgKnowledgeRetriever)
+    assert service._retriever._min_rank == 1.5
+
+
+def test_the_bedrock_kb_retriever_is_built_from_the_settings(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test")
+
+    app = build(
+        settings={"retriever_provider": "bedrock_kb", "kb_id": "KB123", "chat_kb_min_score": 0.6}
     )
+
+    retriever = app.state.chat_service._retriever
+    assert isinstance(retriever, BedrockKnowledgeRetriever)
+    assert (retriever._knowledge_base_id, retriever._min_score) == ("KB123", 0.6)
+
+
+def test_the_bedrock_kb_retriever_needs_a_knowledge_base_id():
+    with pytest.raises(ValueError, match="PLANT_CARE_KB_ID"):
+        make_settings(retriever_provider="bedrock_kb")
 
 
 def test_the_chat_and_the_diagnosis_share_the_circuit_breaker_and_the_bulkhead():

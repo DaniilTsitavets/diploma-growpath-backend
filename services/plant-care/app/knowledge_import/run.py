@@ -11,6 +11,8 @@ from app.knowledge_import.convert import (
     PROBLEM_PREFIX,
     ConversionError,
     Relationship,
+    blog_document_slug,
+    convert_blog,
     convert_plant,
     convert_problem,
     convert_profile,
@@ -69,7 +71,7 @@ class PlantDrafts:
 
 
 class ImportRunner:
-    """Fetches the listed plants and the known problems and stores each as a knowledge document.
+    """Fetches the listed plants, the known problems and the listed blog articles as documents.
 
     A plant also becomes a plant profile, stored in the same unit of work as its document. A plant
     or problem that cannot be fetched, converted or stored is reported and skipped; the rest go on.
@@ -82,12 +84,14 @@ class ImportRunner:
         plants: Sequence[PlantEntry],
         today: Callable[[], date],
         dry_run: bool = False,
+        blogs: Sequence[str] = (),
     ) -> None:
         self._source = source
         self._unit_of_work = unit_of_work
         self._plants = plants
         self._today = today
         self._dry_run = dry_run
+        self._blogs = blogs
 
     def run(self) -> ImportReport:
         """Raises SourceError when the shared relationships or problem list are unavailable."""
@@ -99,6 +103,7 @@ class ImportRunner:
         problem_documents = self._problem_documents(relationships, plant_names, problems, report)
         units = [(drafts.document, drafts.profile) for drafts in plants.values()]
         units += [(document, None) for document in problem_documents]
+        units += [(document, None) for document in self._blog_documents(report)]
         if self._dry_run:
             self._compare(units, report)
         else:
@@ -106,6 +111,7 @@ class ImportRunner:
                 self._store(document, profile, report)
         planned = {f"{PLANT_PREFIX}{entry.source_slug}" for entry in self._plants}
         planned |= {f"{PROBLEM_PREFIX}{slug}" for slug in problems}
+        planned |= {blog_document_slug(slug) for slug in self._blogs}
         self._report_stale(planned, report)
         return report
 
@@ -163,6 +169,18 @@ class ImportRunner:
                 lambda slug=slug: convert_problem(
                     self._source.problem(slug), slug, relationships, plant_names, self._today()
                 ),
+            )
+            if document is not None:
+                documents.append(document)
+        return documents
+
+    def _blog_documents(self, report: ImportReport) -> list[DocumentDraft]:
+        documents = []
+        for slug in self._blogs:
+            document = self._attempt(
+                blog_document_slug(slug),
+                report,
+                lambda slug=slug: convert_blog(self._source.blog(slug), slug, self._today()),
             )
             if document is not None:
                 documents.append(document)

@@ -2,6 +2,7 @@ import uuid
 from collections.abc import Callable
 from datetime import timedelta
 
+from app.retrieval.pg import PgKnowledgeRetriever
 from app.service.chat import ChatService
 from app.service.chat_model import (
     ChatOutcome,
@@ -168,8 +169,8 @@ class ChatScenario:
             self.quota,
             model,
             EffortPolicy(self.tiers),
+            PgKnowledgeRetriever(lambda: self.uow, min_rank),
             top_k,
-            min_rank,
             history_turns,
             default_page_size=2,
             max_page_size=3,

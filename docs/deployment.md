@@ -110,6 +110,12 @@ default in code is `us-east-1`, so `<PREFIX>AWS_REGION=eu-north-1` is required f
 | plant-care | `DIAGNOSIS_SAMPLES` | no | parallel model calls per diagnosis (default `1`; `3` in production, still one AI quota unit) |
 | plant-care | `MODEL_TIMEOUT_SECONDS` | no | read timeout of a model call (default `30`); the API Gateway integration limit must be above it |
 | plant-care | `PHOTOS_BUCKET` | no | photo bucket name (default `growpath-photos`) |
+| plant-care | `RETRIEVER_PROVIDER` | no | `bedrock_kb` in production (`pg` is the default: PostgreSQL full-text search) |
+| plant-care | `KB_ID` | no | Bedrock Knowledge Base id; required with `bedrock_kb`, also read by the export job |
+| plant-care | `CHAT_KB_MIN_SCORE` | no | minimum Knowledge Base match score (default `0.7`) |
+| plant-care | `KB_CANDIDATES`, `KB_TIMEOUT_SECONDS` | no | results asked from `Retrieve` (default `12`, so that chunks of one section still leave 4 sections) and its read timeout (default `5`) |
+| plant-care export job | `KB_DOCUMENTS_BUCKET`, `KB_DATA_SOURCE_ID` | no | documents bucket of the knowledge base and its data source id (`python -m app.knowledge_export`) |
+| plant-care export job | `KB_INGESTION_POLL_SECONDS`, `KB_INGESTION_TIMEOUT_SECONDS` | no | how often the job polls the ingestion and how long it waits for it (defaults `5` and `900`; the first full ingestion of 2800 sections took about 45 minutes, so allow `3600` then) |
 | plant-care | `OPENROUTER_API_KEY` | **yes** | only with `MODEL_PROVIDER=openrouter`; not used in production |
 | expert-consultation | `ESCALATION_QUEUE_URL` | no | SQS queue `expert-escalation-requested` |
 | expert-consultation | `TICKET_EVENTS_TOPIC_ARN` | no | SNS topic `ticket-events` (publisher) |
@@ -152,6 +158,9 @@ policy must allow `sqs:SendMessage` from the matching topic ARN.
 | plant-care | `sns:Publish` | topic `escalation-requested` |
 | plant-care | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` (`HeadObject` needs `s3:GetObject`; the presigned PUT is signed with the role) | photo bucket, prefix `journals/*` |
 | plant-care | `bedrock:InvokeModel` (the Converse API is authorised by it) | the inference profile and the foundation models it routes to, in every region the profile uses |
+| plant-care | `bedrock:Retrieve` | the knowledge base ARN |
+| plant-care export job | `s3:ListBucket`, `s3:PutObject`, `s3:DeleteObject` | the documents bucket (prefix `sections/`) |
+| plant-care export job | `bedrock:StartIngestionJob`, `bedrock:GetIngestionJob` | the knowledge base ARN |
 | expert-consultation | `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes` | queue `expert-escalation-requested` |
 | expert-consultation | `sns:Publish` | topic `ticket-events` |
 | expert-consultation | `s3:GetObject` | photo bucket, prefix `journals/*` (presigned GET only) |
