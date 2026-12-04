@@ -18,7 +18,12 @@ from sqlalchemy.dialects.postgresql import TSQUERY, insert
 from sqlalchemy.orm import Session
 
 from app.models import KbDocumentModel, KbSectionModel
-from app.service.knowledge_model import DocumentDraft, RetrievedSection, SyncResult
+from app.service.knowledge_model import (
+    DocumentDraft,
+    ExportSection,
+    RetrievedSection,
+    SyncResult,
+)
 from app.service.tsquery import build_tsquery
 
 ENGLISH = literal_column("'english'::regconfig")
@@ -131,6 +136,21 @@ class SqlAlchemyKnowledgeRepository:
     def _lexemes(self, question: str) -> list[str]:
         vector = func.to_tsvector(ENGLISH, cast(question, Text))
         return self._session.execute(select(func.tsvector_to_array(vector))).scalar_one()
+
+    def export_sections(self) -> list[ExportSection]:
+        rows = self._session.execute(
+            select(
+                KbSectionModel.id,
+                KbDocumentModel.slug,
+                KbDocumentModel.title,
+                KbDocumentModel.species,
+                KbSectionModel.heading,
+                KbSectionModel.body,
+            )
+            .join(KbDocumentModel, KbSectionModel.document_id == KbDocumentModel.id)
+            .order_by(KbDocumentModel.slug, KbSectionModel.position)
+        )
+        return [ExportSection(*row) for row in rows]
 
     def _match(
         self, tsquery: str, species: str, limit: int, min_rank: float
