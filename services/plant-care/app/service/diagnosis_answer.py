@@ -21,7 +21,7 @@ class _CandidatePayload(BaseModel):
     support: Support
 
 
-class _AnswerPayload(BaseModel):
+class AnswerPayload(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     candidates: list[_CandidatePayload] = Field(min_length=1, max_length=MAX_CANDIDATES)
@@ -36,7 +36,7 @@ def parse_answer(raw: str) -> ModelAnswer:
     if fenced := _FENCE.match(text):
         text = fenced.group(1)
     try:
-        payload = _AnswerPayload.model_validate(json.loads(text))
+        payload = AnswerPayload.model_validate(json.loads(text))
     except (ValueError, ValidationError) as error:
         raise InvalidModelAnswer("the model output is not a valid diagnosis") from error
 

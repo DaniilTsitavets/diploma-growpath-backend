@@ -129,7 +129,7 @@ class StubBedrock:
 
 def bedrock(client: StubBedrock) -> BedrockTransport:
     return BedrockTransport(
-        client, "model-id", 1500, {ModelEffort.MEDIUM: 1024, ModelEffort.HIGH: 4096}
+        client, "model-id", 8000, {ModelEffort.MEDIUM: "medium", ModelEffort.HIGH: "high"}
     )
 
 
@@ -141,19 +141,71 @@ def client_error(code: str) -> ClientError:
     return ClientError({"Error": {"Code": code, "Message": "x"}}, "Converse")
 
 
-def test_bedrock_converse_gets_the_prompt_the_image_and_a_budget_by_effort():
+def test_bedrock_converse_gets_the_photo_before_the_prompt_and_the_reasoning_effort():
     client = StubBedrock(converse_answer({"text": "{}"}))
 
-    assert bedrock(client).complete(PROMPT, ModelEffort.HIGH) == "{}"
+    assert bedrock(client).complete(PROMPT, ModelEffort.MEDIUM, temperature=0.3) == "{}"
 
     (call,) = client.calls
     assert call["modelId"] == "model-id"
     assert call["system"] == [{"text": "system text"}]
-    assert call["inferenceConfig"] == {"maxTokens": 4096 + 1500}
-    assert call["additionalModelRequestFields"]["thinking"]["budget_tokens"] == 4096
-    text_block, image_block = call["messages"][0]["content"]
-    assert text_block == {"text": "user text"}
+    assert call["inferenceConfig"] == {"maxTokens": 8000, "temperature": 0.3}
+    assert call["additionalModelRequestFields"] == {
+        "reasoningConfig": {"type": "enabled", "maxReasoningEffort": "medium"}
+    }
+    image_block, text_block = call["messages"][0]["content"]
     assert image_block == {"image": {"format": "png", "source": {"bytes": b"\x89PNG-bytes"}}}
+    assert text_block == {"text": "user text"}
+    assert "toolConfig" not in call
+
+
+def test_bedrock_high_effort_sends_no_sampling_limits():
+    client = StubBedrock(converse_answer({"text": "{}"}))
+
+    bedrock(client).complete(PROMPT, ModelEffort.HIGH, temperature=0.3)
+
+    assert "inferenceConfig" not in client.calls[0]
+
+
+def test_bedrock_reasoning_can_be_switched_off():
+    client = StubBedrock(converse_answer({"text": "{}"}))
+    transport = BedrockTransport(client, "model-id", 8000, {ModelEffort.MEDIUM: "off"})
+
+    transport.complete(PROMPT, ModelEffort.MEDIUM)
+
+    assert client.calls[0]["additionalModelRequestFields"] == {
+        "reasoningConfig": {"type": "disabled"}
+    }
+
+
+SCHEMA_PROMPT = ModelPrompt("s", "u", [], {"type": "object"})
+
+
+def test_bedrock_forces_the_answer_tool_and_returns_its_input_as_json():
+    reasoning = {"reasoningContent": {"reasoningText": {"text": "thinking"}}}
+    tool = {"toolUse": {"toolUseId": "1", "name": "answer", "input": {"a": 1}}}
+    client = StubBedrock(converse_answer(reasoning, tool))
+
+    reply = bedrock(client).complete(SCHEMA_PROMPT, ModelEffort.MEDIUM)
+
+    assert json.loads(reply) == {"a": 1}
+    config = client.calls[0]["toolConfig"]
+    assert config["toolChoice"] == {"tool": {"name": "answer"}}
+    assert config["tools"][0]["toolSpec"]["inputSchema"] == {"json": {"type": "object"}}
+
+
+def test_bedrock_a_malformed_tool_call_is_transient():
+    response = {**converse_answer(), "stopReason": "malformed_tool_use"}
+
+    with pytest.raises(TransientModelError):
+        bedrock(StubBedrock(response)).complete(SCHEMA_PROMPT, ModelEffort.MEDIUM)
+
+
+def test_bedrock_an_answer_without_the_tool_call_is_permanent():
+    with pytest.raises(PermanentModelError):
+        bedrock(StubBedrock(converse_answer({"text": "hi"}))).complete(
+            SCHEMA_PROMPT, ModelEffort.MEDIUM
+        )
 
 
 def test_bedrock_reasoning_blocks_are_not_part_of_the_answer():
@@ -228,14 +280,6 @@ def test_the_mock_can_finish_without_a_dominant_candidate():
 
     assert not second.has_dominant_candidate and second.recommendation
     assert second.escalation_offered
-
-
-def test_bedrock_leaves_the_temperature_to_the_thinking_mode():
-    client = StubBedrock(converse_answer({"text": "{}"}))
-
-    bedrock(client).complete(PROMPT, ModelEffort.MEDIUM, temperature=0.7)
-
-    assert "temperature" not in client.calls[0]["inferenceConfig"]
 
 
 def test_the_split_mock_alternates_the_first_cause_by_call():

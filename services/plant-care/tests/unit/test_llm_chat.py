@@ -192,7 +192,7 @@ def test_the_diagnosis_transport_keeps_its_own_model_and_timeout():
 
     transport = create_transport(settings)
 
-    assert transport._model == "vision/model" and transport._http.timeout.read == 8.0
+    assert transport._model == "vision/model" and transport._http.timeout.read == 30.0
 
 
 def test_the_diagnosis_and_the_chat_can_share_one_guard():
