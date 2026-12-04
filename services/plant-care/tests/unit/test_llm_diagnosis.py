@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.config import Settings
-from app.llm.diagnosis import LlmDiagnosisModel
+from app.llm.diagnosis import LlmDiagnosisModel, knowledge_query
 from app.llm.factory import create_diagnosis_model, create_model_guard, create_transport
 from app.llm.guard import ModelGuard
 from app.llm.mock import MockTransport
@@ -17,8 +17,10 @@ from app.service.diagnosis_model import (
     ModelUnavailable,
     PhotoUnreadable,
 )
+from app.service.errors import Unavailable
 from app.service.model import ModelEffort
 from tests.unit.diagnosis_data import make_request
+from tests.unit.knowledge_fakes import make_section
 from tests.unit.settings import make_settings
 
 
@@ -165,3 +167,73 @@ def test_the_api_key_is_not_printed_with_the_settings():
 
     assert "sk-hidden" not in repr(settings)
     assert isinstance(settings, Settings)
+
+
+class StubRetriever:
+    def __init__(self, found=None, error: Exception | None = None) -> None:
+        self.found = found or []
+        self.error = error
+        self.searches: list[tuple[str, str, int]] = []
+
+    def search(self, question: str, species: str, limit: int):
+        self.searches.append((question, species, limit))
+        if self.error:
+            raise self.error
+        return self.found[:limit]
+
+
+def test_knowledge_base_sections_are_added_to_the_prompt_for_the_species():
+    transport = RecordingTransport(GOOD_REPLY)
+    retriever = StubRetriever([make_section(1), make_section(2)])
+
+    LlmDiagnosisModel(transport, guard(), FakePhotoReader(), retriever, 3).diagnose(make_request())
+
+    ((prompt, _),) = transport.prompts
+    assert '<kb_section id="S1" document="Document 1" heading="Heading 1">' in prompt.user
+    assert "Body of section 2." in prompt.user
+    ((question, species, limit),) = retriever.searches
+    assert species == "Basil" and limit == 3
+    assert question.startswith("Basil care: watering, light, soil")
+
+
+def test_the_diagnosis_goes_on_when_the_knowledge_base_is_unavailable():
+    transport = RecordingTransport(GOOD_REPLY)
+    retriever = StubRetriever(error=Unavailable("down"))
+
+    answer = LlmDiagnosisModel(transport, guard(), FakePhotoReader(), retriever, 3).diagnose(
+        make_request()
+    )
+
+    ((prompt, _),) = transport.prompts
+    assert "<kb_section" not in prompt.user
+    assert answer.recommendation == "Water less."
+
+
+def test_no_sections_are_asked_for_when_the_count_is_zero_or_there_is_no_retriever():
+    retriever = StubRetriever([make_section(1)])
+
+    LlmDiagnosisModel(
+        RecordingTransport(GOOD_REPLY), guard(), FakePhotoReader(), retriever, 0
+    ).diagnose(make_request())
+    LlmDiagnosisModel(RecordingTransport(GOOD_REPLY), guard(), FakePhotoReader()).diagnose(
+        make_request()
+    )
+
+    assert retriever.searches == []
+
+
+def test_the_prompt_lists_the_unanswered_questions_and_forbids_dosages():
+    transport = RecordingTransport(GOOD_REPLY)
+
+    LlmDiagnosisModel(transport, guard(), FakePhotoReader()).diagnose(make_request())
+
+    ((prompt, _),) = transport.prompts
+    assert "unanswered: " in prompt.user
+    assert "mixing" in prompt.system and "ratios" in prompt.system
+
+
+def test_the_knowledge_query_names_the_species_and_only_the_known_answers():
+    query = knowledge_query(make_request())
+
+    assert query.startswith("Basil care: watering, light, soil;")
+    assert "unknown" not in query

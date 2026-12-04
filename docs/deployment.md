@@ -108,6 +108,7 @@ default in code is `us-east-1`, so `<PREFIX>AWS_REGION=eu-north-1` is required f
 | plant-care | `BEDROCK_REASONING_EFFORT_MEDIUM`, `BEDROCK_REASONING_EFFORT_HIGH` | no | Nova reasoning effort per model effort: `off`, `low` (default), `medium` or `high` |
 | plant-care | `BEDROCK_MAX_OUTPUT_TOKENS` | no | output limit including reasoning tokens (default `8000`) |
 | plant-care | `DIAGNOSIS_SAMPLES` | no | parallel model calls per diagnosis (default `1`; `3` in production, still one AI quota unit) |
+| plant-care | `DIAGNOSIS_KB_SECTIONS` | no | knowledge-base sections about the species' care added to the diagnosis prompt for the recommendation (default `3`, `0` turns it off); uses the same retriever as the chat, and a diagnosis goes on without them when the knowledge base is unavailable |
 | plant-care | `MODEL_TIMEOUT_SECONDS` | no | read timeout of a model call (default `30`); the API Gateway integration limit must be above it |
 | plant-care | `PHOTOS_BUCKET` | no | photo bucket name (default `growpath-photos`) |
 | plant-care | `RETRIEVER_PROVIDER` | no | `bedrock_kb` in production (`pg` is the default: PostgreSQL full-text search) |

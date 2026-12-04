@@ -102,6 +102,8 @@ def create_app(
     tier_lookup = tier_lookup or entitlement
     expert_quota = expert_quota or entitlement
     model_guard = create_model_guard(settings)
+    unit_of_work = partial(SqlAlchemyUnitOfWork, sessionmaker(app.state.engine))
+    retriever = retriever or create_retriever(settings, unit_of_work)
     diagnosis_model = diagnosis_model or create_diagnosis_model(
         settings,
         S3PhotoReader(
@@ -110,9 +112,9 @@ def create_app(
             settings.model_photo_max_bytes,
         ),
         model_guard,
+        retriever,
     )
     chat_model = chat_model or create_chat_model(settings, model_guard)
-    unit_of_work = partial(SqlAlchemyUnitOfWork, sessionmaker(app.state.engine))
     effort_policy = EffortPolicy(tier_lookup)
     app.state.journal_service = JournalService(
         unit_of_work, settings.journals_default_page_size, settings.journals_max_page_size
@@ -148,7 +150,7 @@ def create_app(
         ai_quota,
         chat_model,
         effort_policy,
-        retriever or create_retriever(settings, unit_of_work),
+        retriever,
         settings.chat_top_k,
         settings.chat_history_turns,
         settings.chat_history_default_page_size,
