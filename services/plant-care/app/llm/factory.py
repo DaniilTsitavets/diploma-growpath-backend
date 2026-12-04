@@ -66,10 +66,10 @@ def create_transport(
             return BedrockTransport(
                 client,
                 settings.bedrock_model_id,
-                settings.model_max_output_tokens,
+                settings.bedrock_max_output_tokens,
                 {
-                    ModelEffort.MEDIUM: settings.bedrock_thinking_budget_medium,
-                    ModelEffort.HIGH: settings.bedrock_thinking_budget_high,
+                    ModelEffort.MEDIUM: settings.bedrock_reasoning_effort_medium,
+                    ModelEffort.HIGH: settings.bedrock_reasoning_effort_high,
                 },
             )
         case _:

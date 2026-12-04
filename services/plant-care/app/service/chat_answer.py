@@ -23,7 +23,7 @@ _FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
 _REFERENCE = re.compile(r"^S([1-9][0-9]*)$")
 
 
-class _ChatPayload(BaseModel):
+class ChatPayload(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     outcome: ChatOutcome
@@ -44,7 +44,7 @@ def parse_chat_answer(raw: str) -> ModelChatAnswer:
     if fenced := _FENCE.match(text):
         text = fenced.group(1)
     try:
-        payload = _ChatPayload.model_validate(json.loads(text))
+        payload = ChatPayload.model_validate(json.loads(text))
     except (ValueError, ValidationError) as error:
         raise InvalidModelAnswer("the model output is not a valid chat answer") from error
     return ModelChatAnswer(payload.outcome, payload.answer, payload.cited)

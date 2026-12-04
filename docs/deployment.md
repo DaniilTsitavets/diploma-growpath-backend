@@ -104,7 +104,11 @@ default in code is `us-east-1`, so `<PREFIX>AWS_REGION=eu-north-1` is required f
 | plant-care | `ESCALATION_TOPIC_ARN` | no | SNS topic `escalation-requested` (publisher) |
 | plant-care | `ENTITLEMENT_URL` | no | in-cluster URL of entitlement, e.g. `http://entitlement.growpath.svc:8000` |
 | plant-care | `MODEL_PROVIDER` | no | `bedrock` in production (`mock` is the default; `openrouter` is for local runs) |
-| plant-care | `BEDROCK_MODEL_ID` | no | inference profile id, e.g. `eu.anthropic.claude-haiku-5-5` |
+| plant-care | `BEDROCK_MODEL_ID` | no | inference profile id, `eu.amazon.nova-2-lite-v1:0` (Amazon Nova 2 Lite) |
+| plant-care | `BEDROCK_REASONING_EFFORT_MEDIUM`, `BEDROCK_REASONING_EFFORT_HIGH` | no | Nova reasoning effort per model effort: `off`, `low` (default), `medium` or `high` |
+| plant-care | `BEDROCK_MAX_OUTPUT_TOKENS` | no | output limit including reasoning tokens (default `8000`) |
+| plant-care | `DIAGNOSIS_SAMPLES` | no | parallel model calls per diagnosis (default `1`; `3` in production, still one AI quota unit) |
+| plant-care | `MODEL_TIMEOUT_SECONDS` | no | read timeout of a model call (default `30`); the API Gateway integration limit must be above it |
 | plant-care | `PHOTOS_BUCKET` | no | photo bucket name (default `growpath-photos`) |
 | plant-care | `OPENROUTER_API_KEY` | **yes** | only with `MODEL_PROVIDER=openrouter`; not used in production |
 | expert-consultation | `ESCALATION_QUEUE_URL` | no | SQS queue `expert-escalation-requested` |

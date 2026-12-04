@@ -22,6 +22,7 @@ class ModelPrompt:
     system: str
     user: str
     images: list[Image]
+    output_schema: dict | None = None
 
 
 class ModelTransport(Protocol):
@@ -29,6 +30,9 @@ class ModelTransport(Protocol):
         self, prompt: ModelPrompt, effort: ModelEffort, temperature: float | None = None
     ) -> str:
         """The text of the model's reply; no temperature means the provider default.
+
+        With an output schema in the prompt a provider that can force structured output
+        returns the JSON object as text; the others ignore the schema.
 
         Raises ModelCallFailed.
         """

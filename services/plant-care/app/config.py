@@ -70,11 +70,15 @@ class Settings(BaseSettings):
     openrouter_chat_model: str | None = None
     openrouter_url: str = "https://openrouter.ai/api/v1/chat/completions"
     bedrock_model_id: str | None = None
-    # Bedrock has no effort knob; the effort becomes a thinking-token budget.
-    bedrock_thinking_budget_medium: int = 1024
-    bedrock_thinking_budget_high: int = 4096
+    # Reasoning tokens count against the output limit, so Nova needs far more than the answer.
+    bedrock_max_output_tokens: int = Field(default=8000, ge=1)
+    # Nova's `maxReasoningEffort` for each model effort, or "off". At `high` Nova ignores the time
+    # limit in practice (36 s for a one-word answer in a probe), so both default to `low`;
+    # the consensus of several samples makes up for the shallower reasoning.
+    bedrock_reasoning_effort_medium: Literal["off", "low", "medium", "high"] = "low"
+    bedrock_reasoning_effort_high: Literal["off", "low", "medium", "high"] = "low"
     model_connect_timeout_seconds: float = 2.0
-    model_timeout_seconds: float = 8.0
+    model_timeout_seconds: float = 30.0
     model_max_attempts: int = 2
     model_retry_base_delay_seconds: float = 0.2
     model_retry_max_delay_seconds: float = 1.0
