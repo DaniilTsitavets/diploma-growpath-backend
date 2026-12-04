@@ -1,25 +1,44 @@
+import dataclasses
 import json
 import uuid
 
 import pytest
 
-from app.knowledge_export.documents import GENERAL, PREFIX, section_objects
+from app.knowledge_export.documents import (
+    GENERAL,
+    MAX_METADATA_BYTES,
+    PREFIX,
+    MetadataTooLarge,
+    section_objects,
+)
 from app.knowledge_export.ingestion import IngestionFailed, KnowledgeBaseIngestion
 from app.knowledge_export.plan import make_plan
 from app.knowledge_export.run import ExportRunner
 from app.knowledge_export.storage import DocumentBucket
 from app.service.knowledge_model import ExportSection
 
+URL = "https://www.plantsolve.com/plants/monstera/"
 SECTION = ExportSection(
     uuid.UUID(int=1),
     "monstera-care",
     "Monstera care",
     "Monstera Deliciosa",
+    "PlantSolve: Monstera Deliciosa",
+    URL,
+    "CC BY 4.0",
     "Watering",
     "Water weekly.",
 )
 GENERAL_SECTION = ExportSection(
-    uuid.UUID(int=2), "overwatering", "Overwatering", None, "Signs", "Yellow leaves."
+    uuid.UUID(int=2),
+    "overwatering",
+    "Overwatering",
+    None,
+    "PlantSolve: Overwatering",
+    URL,
+    None,
+    "Signs",
+    "Yellow leaves.",
 )
 
 
@@ -34,6 +53,11 @@ def test_a_section_becomes_a_text_object_and_a_metadata_file():
             "section_id": str(SECTION.id),
             "document_slug": "monstera-care",
             "species": "monstera deliciosa",
+            "title": "Monstera care",
+            "heading": "Watering",
+            "url": URL,
+            "source": "PlantSolve",
+            "license": "CC BY 4.0",
         }
     }
 
@@ -42,6 +66,31 @@ def test_a_general_section_is_marked_as_general():
     _, metadata = section_objects(GENERAL_SECTION)
 
     assert json.loads(metadata.body)["metadataAttributes"]["species"] == GENERAL
+
+
+def test_a_section_without_a_license_has_no_license_attribute():
+    _, metadata = section_objects(GENERAL_SECTION)
+
+    assert "license" not in json.loads(metadata.body)["metadataAttributes"]
+
+
+def test_long_titles_and_headings_are_shortened_to_fit_the_metadata_limit():
+    long_section = dataclasses.replace(
+        SECTION, document_title="T" * 200, heading="H" * 200, source_url=URL + "x" * 500
+    )
+
+    _, metadata = section_objects(long_section)
+
+    attributes = json.loads(metadata.body)["metadataAttributes"]
+    assert len(metadata.body) <= MAX_METADATA_BYTES
+    assert attributes["title"].endswith("...") and attributes["heading"].endswith("...")
+
+
+def test_a_url_that_cannot_fit_is_refused():
+    huge = dataclasses.replace(SECTION, source_url="https://www.plantsolve.com/" + "x" * 1000)
+
+    with pytest.raises(MetadataTooLarge):
+        section_objects(huge)
 
 
 def test_the_plan_sends_only_new_and_changed_objects_and_drops_stale_ones():

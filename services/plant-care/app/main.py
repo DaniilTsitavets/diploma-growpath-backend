@@ -21,6 +21,7 @@ from app.messaging.sqs import SqsQueue, create_sqs_client
 from app.messaging.ticket_codec import ticket_routes
 from app.quota import create_entitlement_client
 from app.repository.unit_of_work import SqlAlchemyUnitOfWork
+from app.retrieval.factory import create_retriever
 from app.service.ai_quota import AiQuota, TierLookup
 from app.service.chat import ChatService
 from app.service.chat_model import ChatModel
@@ -38,6 +39,7 @@ from app.service.expert_quota import ExpertQuota
 from app.service.journals import JournalService
 from app.service.photos import PhotoPolicy, PhotoService, PhotoStorage
 from app.service.plants import PlantService
+from app.service.ports import KnowledgeRetriever
 from app.service.ticket_handlers import TicketEventHandlers
 from app.service.updates import UpdateService
 from app.storage.s3 import S3PhotoReader, S3PhotoStorage, create_s3_client
@@ -78,6 +80,7 @@ def create_app(
     escalation_events: EscalationEvents | None = None,
     ticket_queue: MessageQueue | None = None,
     chat_model: ChatModel | None = None,
+    retriever: KnowledgeRetriever | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
     configure_logging(settings.service_name, settings.log_level)
@@ -145,8 +148,8 @@ def create_app(
         ai_quota,
         chat_model,
         effort_policy,
+        retriever or create_retriever(settings, unit_of_work),
         settings.chat_top_k,
-        settings.chat_min_rank,
         settings.chat_history_turns,
         settings.chat_history_default_page_size,
         settings.chat_history_max_page_size,
