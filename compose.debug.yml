@@ -1,6 +1,6 @@
 # Debug mode: the services run under debugpy. Not part of `make up`; it is added explicitly:
 #
-#   make up-debug      (docker compose -f docker-compose.yml -f compose.debug.yml up -d --build --wait)
+#   make up-debug      (docker compose -f docker-compose.yaml -f compose.debug.yml up -d --build --wait)
 #
 # Each service builds the `debug` stage of its Dockerfile (production images never contain debugpy) and
 # listens for a debugger on port 5678 inside the container. The ports are published on the loopback address only:
