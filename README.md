@@ -13,17 +13,23 @@ Gateway, and a message broker, all started with one command.
 
 ## Run it
 
-Prerequisites: Docker with Compose, and a LocalStack auth token. For the verification and demo scripts
-also `curl`, `jq`, `python3` and the AWS CLI (it only talks to LocalStack on `localhost:4566`).
+Prerequisites: Docker with Compose. **No account and no token are needed**: the default stack uses
+[moto](https://github.com/getmoto/moto) in place of AWS (Cognito, SQS, SNS, S3) and Envoy as the API
+gateway. For the verification and demo scripts also `curl`, `jq`, `python3` and the AWS CLI (it only
+talks to `localhost:4566`).
 
 ```bash
 cp .env.example .env          # make up does this too if .env is missing
-# put your LocalStack token into .env as LOCALSTACK_AUTH_TOKEN=...
 make up                       # builds and starts everything, waits until it is healthy
 make verify                   # checks gateway, authorizer, routes, SNS to SQS to DLQ, health
 make demo                     # narrated end-to-end scenario through the gateway
 make down                     # stop the stack
 ```
+
+A second compose file runs the same services on **LocalStack**, with AWS API Gateway instead of
+Envoy (the variant the Microservices criterion was defended with; it needs a LocalStack auth token in
+`.env` as `LOCALSTACK_AUTH_TOKEN`): add `STACK=localstack` to the make targets, for example
+`make up STACK=localstack` and `make verify STACK=localstack`.
 
 No secret is committed: `.env` is git-ignored and `.env.example` lists variable names and throwaway local
 values only. The database passwords in `.env.example` are local-only values.
@@ -54,11 +60,12 @@ dropped capabilities, memory and CPU limits and a restart policy. `make up-debug
 `debugpy` (see `compose.debug.yml`). The host needs Docker with about 2 CPUs and 4 GiB of memory (6 GiB recommended).
 Images, containers, variables, metrics and the table of the criterion are in [`CONTAINERIZATION.md`](CONTAINERIZATION.md).
 
-The product API is reached **through the gateway** (LocalStack API Gateway, REST API `growpath-gateway`,
-stage `v1`), with a Cognito ID token in the `Authorization` header (three read-only routes are public, see below):
+The product API is reached **through the gateway**, with a Cognito ID token in the `Authorization`
+header (three read-only routes are public, see below):
 
 ```
-http://localhost:4566/restapis/<api-id>/v1/_user_request_/v1/<path>
+http://localhost:8080/v1/<path>                                              # default stack, Envoy
+http://localhost:4566/restapis/<api-id>/v1/_user_request_/v1/<path>          # STACK=localstack
 ```
 
 Public routes (no token): `GET /items`, `GET /items/{slug}` (commerce) and `GET /plants/{slug}` (plant-care).
@@ -67,7 +74,7 @@ Everything else is behind Cognito: `POST /orders` (commerce); `/journals/...`, `
 is internal and has no route. The demo catalog is 15 plant packs (one per PlantSolve plant, `<Species> Starter Pack`)
 and two sensors; every item has a `slug`, and `plant_slug` (equal to `slug` for a pack, `null` for a sensor)
 links a pack to its plant profile. The plant page calls `GET /items/{slug}` and `GET /plants/{slug}` in parallel and
-renders each block on its own, so an order can be placed even when plant-care is down. Test users (LocalStack only): `check@growpath.test`, the expert
+renders each block on its own, so an order can be placed even when plant-care is down. Test users (local stacks only): `check@growpath.test`, the expert
 `expert@growpath.test` and the admin `admin@growpath.test` (password from `ROOT_ADMIN_PASSWORD`); see `scripts/verify-localstack.sh` and `infra/localstack/init/ready.d/01-provision.sh`.
 
 ### Model provider
@@ -170,7 +177,7 @@ Pexels and Unsplash. The upload writes a `credits.json` next to the images with 
 source page of every image; the client shows them.
 
 ```bash
-make catalog-images             # uploads to LocalStack (needs uv; creates nothing outside the bucket)
+make catalog-images             # uploads to the local S3 (needs uv; creates nothing outside the bucket)
 make client-env                 # prints VITE_MEDIA_BASE_URL=http://localhost:4566/growpath-media
 ```
 
@@ -204,14 +211,14 @@ file is out of date with the app.
 | Requirement | Status | Where | See it live |
 |---|---|---|---|
 | At least 3 business services with separate domains | Done (4) | [`services/`](services); rationale in [`docs/architecture.md`](docs/architecture.md#3-decomposition-rationale) | `docker compose ps` |
-| Own database per service | Done | One Postgres container per service in [`docker-compose.yml`](docker-compose.yml); Alembic migrations in `services/*/migrations`; no cross-service access | `docker compose ps` shows four `*-db` containers |
+| Own database per service | Done | One Postgres container per service in [`docker-compose.yaml`](docker-compose.yaml); Alembic migrations in `services/*/migrations`; no cross-service access | `docker compose ps` shows four `*-db` containers |
 | Architecture diagram, decomposition rationale, deployment diagram | Done | [`docs/architecture.md`](docs/architecture.md) (context, deployment, sequence diagrams); the current diagrams are on [diagrams.net](https://app.diagrams.net/#G1h2X2_9vnHIsQTeWAgH4zLdm0ft9QV_U8%23%7B%22pageId%22%3A%22GvNZtRUOAOG0P9mNd5n6%22%7D) | |
 | Service contracts | Done | [`contracts/openapi/`](contracts/openapi) (4 files), [`contracts/asyncapi/growpath-events.yaml`](contracts/asyncapi/growpath-events.yaml); contract tests `services/*/tests/unit/test_contracts.py`, `test_event_contracts.py` | `make test-unit` |
 | Health endpoints | Done | `/health/live` and `/health/ready` in every service (`app/api/health.py`); ready checks the database and the consumed SQS queues | `make verify` (section 9), demo act 0 |
 | Logs with correlation ID | Done | JSON logs from [`libs/observability`](libs/observability); gateway `$context.requestId` becomes `X-Correlation-Id`, forwarded in HTTP calls and SNS attributes | Demo act 4 prints one id across three services; or `docker compose logs` and `jq` ([how](docs/architecture.md#9-observability)) |
-| API Gateway: routing | Done | [`infra/localstack/init/ready.d/01-provision.sh`](infra/localstack/init/ready.d/01-provision.sh) | `make verify` (section 4) |
+| API Gateway: routing | Done | [`infra/gateway/envoy.yaml`](infra/gateway/envoy.yaml) (default stack); [`infra/localstack/init/ready.d/01-provision.sh`](infra/localstack/init/ready.d/01-provision.sh) (AWS API Gateway) | `make verify` (section 4) |
 | API Gateway: authorization | Done | Cognito JWT authorizer on every route except the public read-only ones (`GET /items`, `GET /items/{slug}`, `GET /plants/{slug}`); identity headers set from claims, overwriting client values; experts group check in expert-consultation | `make verify` (sections 3 and 5), demo act 1: `401` without a token (the catalog is `200`), forged `X-User-Groups` gets `403` |
-| API Gateway: rate limit | Declared, not demonstrable locally | Stage throttle (2 rps, burst 2) in `01-provision.sh`; LocalStack does not enforce it, and there is no service-side `429` yet | Demo act 1 shows the declared setting and that a burst still returns `200`; see Known limitations |
+| API Gateway: rate limit | Done | Token bucket in [`infra/gateway/envoy.yaml`](infra/gateway/envoy.yaml), answers `429`; the AWS stage declares 2 rps in `01-provision.sh`, which LocalStack does not enforce | a burst in `make demo` |
 | Message broker | Done | SNS topic at the publisher, SQS queue per subscriber, five events: `order.placed`, `escalation.requested`, `ticket.created`, `ticket.answered`, `ticket.cancelled` ([table](docs/architecture.md#5-asynchronous-interaction)) | Demo acts 2, 4, 5b |
 | Dead-letter queues, idempotent consumers, at-least-once publishing | Done | `maxReceiveCount = 2` DLQ per queue; idempotent handlers; published-at flag plus repeater in commerce, plant-care and expert-consultation instead of an outbox table | `make verify` (section 7), demo acts 5b and 5c |
 | Resilience: timeouts, retries with jitter | Done | [`services/plant-care/app/resilience.py`](services/plant-care/app/resilience.py), [`quota.py`](services/plant-care/app/quota.py), settings in `config.py` | |
@@ -256,7 +263,7 @@ not revoke tokens already issued; they expire within the hour.
 
 ### Other notes
 
-- **LocalStack:** the API Gateway invoke URL is the LocalStack form shown above, not an AWS URL. The
+- **LocalStack (`STACK=localstack`):** the API Gateway invoke URL is the LocalStack form shown above, not an AWS URL. The
   state of LocalStack is not persisted: after a LocalStack restart the init script runs again. The
   ids a client needs are fixed (LocalStack `_custom_id_`): API `growpath` (so the invoke URL is
   `http://localhost:4566/restapis/growpath/v1/_user_request_/v1/<path>`), user pool
@@ -269,7 +276,9 @@ not revoke tokens already issued; they expire within the hour.
 - **Care chat** over the knowledge base exists in plant-care (`/journals/{id}/chat/turns`) but is outside the
   microservices walkthrough.
 - **Tracing is skipped** on purpose; correlation IDs in structured logs are the supported way to follow a request.
-- **Scope:** only LocalStack is used; no real AWS account is touched.
+- **Scope:** the local stacks use moto or LocalStack only; no real AWS account is touched.
+- **moto keeps its state in memory:** the one-shot `provision` container recreates users, queues and
+  buckets on each start, and the user pool id changes with them (`make client-env` prints the ids).
 
 ## Development
 

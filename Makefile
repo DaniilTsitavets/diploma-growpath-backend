@@ -1,4 +1,13 @@
-COMPOSE := docker compose --env-file .env
+# STACK=moto (default, docker-compose.yaml: no account or token) or STACK=localstack
+# (localstack-docker-compose.yaml, needs LOCALSTACK_AUTH_TOKEN). The scripts read STACK too.
+STACK ?= moto
+ifeq ($(STACK),localstack)
+COMPOSE_FILE_PATH := localstack-docker-compose.yaml
+else
+COMPOSE_FILE_PATH := docker-compose.yaml
+endif
+export STACK
+COMPOSE := docker compose --env-file .env -f $(COMPOSE_FILE_PATH)
 UV ?= uv
 SERVICES := commerce entitlement plant-care expert-consultation
 COVERAGE_GATE := --cov-fail-under=70
@@ -7,24 +16,24 @@ COVERAGE_GATE := --cov-fail-under=70
 
 .env:
 	cp .env.example .env
-	@echo "Created .env from .env.example; set LOCALSTACK_AUTH_TOKEN in it."
+	@echo "Created .env from .env.example."
 
 # The seeds are best effort: they need uv and, for the import, the internet; a failure does not fail `make up`.
 up: .env
-	$(COMPOSE) up -d --build --wait
+	$(COMPOSE) up -d --build --wait --remove-orphans
 	@$(MAKE) --no-print-directory catalog-images || echo "WARNING: the catalog images were NOT uploaded (needs uv and the originals in media/source/, which are not in git): run make catalog-images"
 	@$(MAKE) --no-print-directory import-kb || echo "WARNING: the knowledge base was NOT imported (needs internet): run make import-kb"
 
 # Debug mode: the services run under debugpy, see compose.debug.yml.
 up-debug: .env
-	$(COMPOSE) -f docker-compose.yml -f compose.debug.yml up -d --build --wait
+	$(COMPOSE) -f compose.debug.yml up -d --build --wait
 
 down:
-	$(COMPOSE) down
+	$(COMPOSE) down --remove-orphans
 
 # Stops the stack and deletes the database volumes (all data, and the database passwords are applied again).
 reset:
-	$(COMPOSE) down -v
+	$(COMPOSE) down -v --remove-orphans
 
 import-kb:
 	$(COMPOSE) --profile import run --build --rm kb-import $(ARGS)

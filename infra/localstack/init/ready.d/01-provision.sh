@@ -27,48 +27,11 @@ PLANT_CARE=http://plant-care:8000
 EXPERT_CONSULTATION=http://expert-consultation:8000
 RATE_LIMIT=2
 BURST_LIMIT=2
-# Browser clients (Vite dev and preview servers). Keep in step with EXTRA_CORS_ALLOWED_ORIGINS in docker-compose.yml.
+# Browser clients (Vite dev and preview servers). Keep in step with EXTRA_CORS_ALLOWED_ORIGINS in localstack-docker-compose.yaml.
 CLIENT_ORIGINS='["http://127.0.0.1:5173","http://127.0.0.1:4173","http://localhost:5173","http://localhost:4173","http://*.cloudfront.localhost.localstack.cloud:4566"]'
 FRONTEND_BUCKET=growpath-frontend
 
-# Sign-up is closed: only an admin creates users. Real Cognito enforces this; LocalStack does not (a
-# self-signed-up user stays UNCONFIRMED, cannot sign in, and has no group, so no service lets it in).
-pool_id=$(awslocal cognito-idp create-user-pool --pool-name "$POOL_NAME" --user-pool-tags "_custom_id_=${POOL_ID}" \
-  --admin-create-user-config AllowAdminCreateUserOnly=true --query UserPool.Id --output text)
-pool_arn="arn:aws:cognito-idp:${AWS_DEFAULT_REGION:-us-east-1}:000000000000:userpool/${pool_id}"
-client_id=$(awslocal cognito-idp create-user-pool-client --user-pool-id "$pool_id" --client-name "_custom_id_:${CLIENT_ID}" \
-  --explicit-auth-flows ALLOW_USER_PASSWORD_AUTH ALLOW_REFRESH_TOKEN_AUTH --query UserPoolClient.ClientId --output text)
-awslocal cognito-idp admin-create-user --user-pool-id "$pool_id" --username "$TEST_USER" \
-  --message-action SUPPRESS >/dev/null
-awslocal cognito-idp admin-set-user-password --user-pool-id "$pool_id" --username "$TEST_USER" \
-  --password "$TEST_PASSWORD" --permanent
-awslocal cognito-idp create-group --user-pool-id "$pool_id" --group-name "$USER_GROUP" >/dev/null
-awslocal cognito-idp create-group --user-pool-id "$pool_id" --group-name "$EXPERT_GROUP" >/dev/null
-awslocal cognito-idp create-group --user-pool-id "$pool_id" --group-name "$ADMIN_GROUP" >/dev/null
-awslocal cognito-idp admin-create-user --user-pool-id "$pool_id" --username "$EXPERT_USER" \
-  --message-action SUPPRESS >/dev/null
-awslocal cognito-idp admin-set-user-password --user-pool-id "$pool_id" --username "$EXPERT_USER" \
-  --password "$EXPERT_PASSWORD" --permanent
-awslocal cognito-idp admin-add-user-to-group --user-pool-id "$pool_id" --username "$TEST_USER" \
-  --group-name "$USER_GROUP"
-awslocal cognito-idp admin-add-user-to-group --user-pool-id "$pool_id" --username "$EXPERT_USER" \
-  --group-name "$EXPERT_GROUP"
-create_admin() {
-  awslocal cognito-idp admin-create-user --user-pool-id "$pool_id" --username "$ADMIN_USER" \
-    --message-action SUPPRESS >/dev/null
-  awslocal cognito-idp admin-set-user-password --user-pool-id "$pool_id" --username "$ADMIN_USER" \
-    --password "$ADMIN_PASSWORD" --permanent
-  awslocal cognito-idp admin-add-user-to-group --user-pool-id "$pool_id" --username "$ADMIN_USER" \
-    --group-name "$ADMIN_GROUP"
-}
-# A bad password must not stop the rest of the stack from being provisioned.
-if [ -z "$ADMIN_PASSWORD" ]; then
-  echo "ROOT_ADMIN_PASSWORD is empty: the admin user ${ADMIN_USER} is not created"
-elif ! create_admin; then
-  echo "WARNING: the admin user ${ADMIN_USER} was not created; ROOT_ADMIN_PASSWORD must satisfy the pool" \
-    "password policy (8+ characters with upper and lower case letters, a digit and a symbol)"
-  awslocal cognito-idp admin-delete-user --user-pool-id "$pool_id" --username "$ADMIN_USER" 2>/dev/null || true
-fi
+. /etc/growpath/provision/cognito.sh
 
 api_id=$(awslocal apigateway create-rest-api --name growpath-gateway --tags "_custom_id_=${API_ID}" --query id --output text)
 root_id=$(awslocal apigateway get-resources --rest-api-id "$api_id" --query 'items[0].id' --output text)
@@ -150,60 +113,7 @@ awslocal apigateway update-stage --rest-api-id "$api_id" --stage-name "$STAGE" -
   "op=replace,path=/*/*/throttling/rateLimit,value=${RATE_LIMIT}" \
   "op=replace,path=/*/*/throttling/burstLimit,value=${BURST_LIMIT}" >/dev/null
 
-# A subscriber queue with its dead-letter queue; prints the queue ARN. Short visibility timeout and
-# two receives keep the DLQ demo quick.
-create_queue_with_dlq() {
-  local queue_name=$1 dlq_name=$2 dlq_url dlq_arn queue_url
-  dlq_url=$(awslocal sqs create-queue --queue-name "$dlq_name" --query QueueUrl --output text)
-  dlq_arn=$(awslocal sqs get-queue-attributes --queue-url "$dlq_url" --attribute-names QueueArn --query Attributes.QueueArn --output text)
-  queue_url=$(awslocal sqs create-queue --queue-name "$queue_name" --attributes \
-    "{\"VisibilityTimeout\":\"1\",\"RedrivePolicy\":\"{\\\"deadLetterTargetArn\\\":\\\"${dlq_arn}\\\",\\\"maxReceiveCount\\\":\\\"2\\\"}\"}" \
-    --query QueueUrl --output text)
-  awslocal sqs get-queue-attributes --queue-url "$queue_url" --attribute-names QueueArn --query Attributes.QueueArn --output text
-}
-
-# Subscribe a queue to a topic with raw delivery; the optional third argument is a filter policy
-# on the event_type message attribute.
-subscribe_queue() {
-  local topic_arn=$1 queue_arn=$2 filter_policy=${3:-} subscription_arn
-  subscription_arn=$(awslocal sns subscribe --topic-arn "$topic_arn" --protocol sqs \
-    --notification-endpoint "$queue_arn" --attributes RawMessageDelivery=true \
-    --query SubscriptionArn --output text)
-  if [ -n "$filter_policy" ]; then
-    awslocal sns set-subscription-attributes --subscription-arn "$subscription_arn" \
-      --attribute-name FilterPolicy --attribute-value "$filter_policy"
-  fi
-}
-
-# commerce publishes order.placed; entitlement and plant-care consume it.
-order_topic_arn=$(awslocal sns create-topic --name order-placed --query TopicArn --output text)
-subscribe_queue "$order_topic_arn" "$(create_queue_with_dlq entitlement-order-placed order-placed-dlq)"
-subscribe_queue "$order_topic_arn" \
-  "$(create_queue_with_dlq plant-care-order-placed plant-care-order-placed-dlq)"
-
-# expert-consultation publishes ticket.created|answered|cancelled; entitlement needs only the
-# two that change its quota.
-ticket_topic_arn=$(awslocal sns create-topic --name ticket-events --query TopicArn --output text)
-subscribe_queue "$ticket_topic_arn" \
-  "$(create_queue_with_dlq entitlement-ticket-events entitlement-ticket-events-dlq)" \
-  '{"event_type":["ticket.created","ticket.cancelled"]}'
-# plant-care shows the whole ticket lifecycle, so its subscription has no filter.
-subscribe_queue "$ticket_topic_arn" \
-  "$(create_queue_with_dlq plant-care-ticket-events plant-care-ticket-events-dlq)"
-
-# plant-care publishes escalation.requested; expert-consultation subscribes with its own queue.
-escalation_topic_arn=$(awslocal sns create-topic --name escalation-requested --query TopicArn --output text)
-subscribe_queue "$escalation_topic_arn" \
-  "$(create_queue_with_dlq expert-escalation-requested expert-escalation-requested-dlq)"
-
-# plant-care issues presigned URLs for update photos; only object keys are stored in its database.
-awslocal s3api create-bucket --bucket growpath-photos >/dev/null
-awslocal s3api put-bucket-cors --bucket growpath-photos --cors-configuration "{\"CORSRules\":[{\"AllowedOrigins\":${CLIENT_ORIGINS},\"AllowedMethods\":[\"PUT\",\"GET\"],\"AllowedHeaders\":[\"Content-Type\",\"*\"],\"ExposeHeaders\":[\"ETag\"]}]}"
-
-# Catalog images are public. The policy allows reading objects only, never listing the bucket, so a guest
-# can open <base>/<slug>.webp but cannot enumerate it. scripts/upload-catalog-images.py fills it.
-awslocal s3api create-bucket --bucket growpath-media >/dev/null
-awslocal s3api put-bucket-policy --bucket growpath-media --policy '{"Version":"2012-10-17","Statement":[{"Sid":"PublicReadObjects","Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::growpath-media/*"}]}'
+. /etc/growpath/provision/messaging-storage.sh
 
 # The SPA build is uploaded to the frontend bucket. One CloudFront distribution serves both the SPA and
 # the API, so the browser sees a single origin and the API needs no CORS: /v1/* goes to the gateway
