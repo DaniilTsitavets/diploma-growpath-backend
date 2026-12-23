@@ -44,11 +44,22 @@ class CircuitBreaker:
         with self._lock:
             return self._state_now()
 
-    def call[T](self, operation: Callable[[], T], counted: tuple[type[Exception], ...]) -> T:
-        """Run `operation`; exceptions in `counted` are failures, any other outcome is healthy."""
+    def call[T](
+        self,
+        operation: Callable[[], T],
+        counted: tuple[type[Exception], ...],
+        ignored: tuple[type[Exception], ...] = (),
+    ) -> T:
+        """Run `operation`; exceptions in `counted` are failures, any other outcome is healthy.
+
+        An exception in `ignored` wins over `counted`: it proves the dependency answered.
+        """
         self._admit()
         try:
             result = operation()
+        except ignored:
+            self._record_success()
+            raise
         except counted:
             self._record_failure()
             raise
@@ -121,3 +132,45 @@ def retry_with_jitter[T](
             ceiling = min(policy.max_delay_seconds, policy.base_delay_seconds * 2 ** (attempt - 1))
             sleep(jitter(0, ceiling))
             attempt += 1
+
+
+class RateLimitExceeded(Exception):
+    """No slot became free within the longest wait the limiter allows."""
+
+
+class RateLimiter:
+    """Token bucket: `per_minute` calls a minute on average and up to `burst` at once.
+
+    `acquire` waits for a slot, so a spike is spread out instead of being rejected by the
+    provider; it gives up after `max_wait_seconds`.
+    """
+
+    def __init__(
+        self,
+        per_minute: int,
+        burst: int,
+        max_wait_seconds: float,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._rate = per_minute / 60
+        self._burst = float(burst)
+        self._max_wait_seconds = max_wait_seconds
+        self._clock = clock
+        self._sleep = sleep
+        self._lock = threading.Lock()
+        self._tokens = float(burst)
+        self._updated = clock()
+
+    def acquire(self) -> None:
+        """Raises RateLimitExceeded when the slot would come later than the longest wait."""
+        with self._lock:
+            now = self._clock()
+            self._tokens = min(self._burst, self._tokens + (now - self._updated) * self._rate)
+            self._updated = now
+            wait = max(0.0, (1 - self._tokens) / self._rate)
+            if wait > self._max_wait_seconds:
+                raise RateLimitExceeded(f"a slot is {wait:.1f}s away")
+            self._tokens -= 1
+        if wait > 0:
+            self._sleep(wait)

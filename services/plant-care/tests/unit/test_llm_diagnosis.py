@@ -144,6 +144,14 @@ def test_the_guard_takes_its_limits_from_settings():
     assert isinstance(create_model_guard(make_settings(model_bulkhead_size=1)), ModelGuard)
 
 
+def test_the_guard_has_a_rate_limiter_only_when_a_limit_is_configured():
+    assert create_model_guard(make_settings())._rate_limiter is None
+
+    limited = create_model_guard(make_settings(model_requests_per_minute=20, diagnosis_samples=3))
+
+    assert limited._rate_limiter is not None
+
+
 @pytest.mark.parametrize(
     "fields",
     [

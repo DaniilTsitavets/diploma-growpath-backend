@@ -5,12 +5,17 @@ import time
 import httpx
 from pydantic import SecretStr
 
-from app.llm.transport import ModelPrompt, PermanentModelError, TransientModelError
+from app.llm.transport import (
+    ModelPrompt,
+    ModelThrottled,
+    PermanentModelError,
+    TransientModelError,
+)
 from app.service.model import ModelEffort
 
 logger = logging.getLogger(__name__)
 
-TRANSIENT_STATUSES = frozenset({408, 429})
+TRANSIENT_STATUSES = frozenset({408})
 
 
 class OpenRouterTransport:
@@ -46,6 +51,8 @@ class OpenRouterTransport:
             self._log(started, outcome=type(error).__name__)
             raise TransientModelError from error
         self._log(started, status=response.status_code)
+        if response.status_code == 429:
+            raise ModelThrottled(response.status_code)
         if response.status_code >= 500 or response.status_code in TRANSIENT_STATUSES:
             raise TransientModelError(response.status_code)
         if response.status_code != 200:
