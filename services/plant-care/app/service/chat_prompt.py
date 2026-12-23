@@ -1,5 +1,5 @@
 from app.service.chat_model import ChatRequest, PriorTurn
-from app.service.diagnosis_prompt import SPECIES_LIMIT, Prompt, escape_tags
+from app.service.diagnosis_prompt import SPECIES_LIMIT, Prompt, escape_tags, section_lines
 
 SYSTEM_PROMPT = """\
 You are the care assistant of GrowPath, a service for home growers of herbs and chili peppers.
@@ -27,18 +27,6 @@ Rules:
 """
 
 
-def _attribute(text: str) -> str:
-    return escape_tags(text).replace('"', "&quot;")
-
-
-def _section_lines(request: ChatRequest) -> list[str]:
-    return [
-        f'<kb_section id="S{number}" document="{_attribute(section.document_title)}"'
-        f' heading="{_attribute(section.heading)}">{escape_tags(section.body)}</kb_section>'
-        for number, section in enumerate(request.sections, start=1)
-    ]
-
-
 def _history_lines(history: list[PriorTurn], answer_limit: int) -> list[str]:
     if not history:
         return []
@@ -56,7 +44,7 @@ def _history_lines(history: list[PriorTurn], answer_limit: int) -> list[str]:
 def build_chat_prompt(request: ChatRequest, history_answer_chars: int) -> Prompt:
     lines = [
         f"<plant>{escape_tags(request.species.strip()[:SPECIES_LIMIT])}</plant>",
-        *_section_lines(request),
+        *section_lines(request.sections),
         *_history_lines(request.history, history_answer_chars),
         f"<question>{escape_tags(request.question)}</question>",
     ]
