@@ -51,7 +51,8 @@ flowchart LR
 ## 2. Deployment (docker-compose and LocalStack)
 
 The whole system starts with `make up` (`docker compose up -d --build --wait`, see
-[`docker-compose.yml`](../docker-compose.yml)). Four service containers, four PostgreSQL containers and one
+[`localstack-docker-compose.yaml`](../localstack-docker-compose.yaml)). The default stack (`docker-compose.yaml`) replaces LocalStack with moto and an Envoy gateway, see the README; the description below is the LocalStack one.
+Four service containers, four PostgreSQL containers and one
 LocalStack container, all on the default compose network. Only loopback ports are published.
 
 ```mermaid
@@ -111,7 +112,7 @@ The service ports exist for health checks and debugging; the product API is reac
 `http://localhost:4566/restapis/<api-id>/v1/_user_request_/v1/<path>` on LocalStack. On real AWS the
 `<api-id>` URL is replaced by the API Gateway invoke URL or a custom domain, and the services stay private
 (Pod Identity or OIDC supplies AWS access; the code uses the default AWS credential chain and never reads
-keys, see the comment in `docker-compose.yml`).
+keys, see the comment in `docker-compose.yaml`).
 
 ## 3. Decomposition rationale
 

@@ -8,6 +8,10 @@ set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 1
 
+# STACK=moto (docker-compose.yaml, the default) or localstack (localstack-docker-compose.yaml).
+STACK=${STACK:-moto}
+GATEWAY_BASE_URL=${GATEWAY_BASE_URL:-http://localhost:8080}
+if [ "$STACK" = localstack ]; then export COMPOSE_FILE=localstack-docker-compose.yaml; fi
 export AWS_ENDPOINT_URL=${AWS_ENDPOINT_URL_HOST:-http://localhost:4566}
 export AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-us-east-1}
 export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test
@@ -33,7 +37,7 @@ CODE='' BODY='' HEADERS='' ELAPSED=''
 TOKEN='' EXPERT_TOKEN='' USER_SUB='' DEMO_USER=''
 ORDER_ID='' JOURNAL_ID='' UPDATE_ID='' ESCALATION_ID='' TICKET_ID='' TICKET_JSON=''
 
-dc() { docker compose --env-file "$ROOT/.env" "$@"; }
+dc() { docker compose --project-directory "$ROOT" --env-file "${ENV_FILE:-$ROOT/.env}" "$@"; }
 aws_() { aws --no-cli-pager "$@"; }
 
 # ---------------------------------------------------------------- output
@@ -216,6 +220,11 @@ queue_depth() {
 resolve_gateway() {
   POOL_ID=$(aws_ cognito-idp list-user-pools --max-results 10 --query 'UserPools[?Name==`growpath`].Id|[0]' --output text)
   CLIENT_ID=$(aws_ cognito-idp list-user-pool-clients --user-pool-id "$POOL_ID" --query 'UserPoolClients[0].ClientId' --output text)
+  if [ "$STACK" != localstack ]; then
+    API_ID=envoy
+    BASE="$GATEWAY_BASE_URL/v1"
+    return 0
+  fi
   API_ID=$(aws_ apigateway get-rest-apis --query 'items[?name==`growpath-gateway`].id|[0]' --output text)
   [ -n "$API_ID" ] && [ "$API_ID" != None ] || die "the gateway is not provisioned on LocalStack"
   BASE="$AWS_ENDPOINT_URL/restapis/$API_ID/$STAGE/_user_request_/v1"
@@ -446,6 +455,14 @@ act_auth() {
   gwj POST quotas/ai/reservations "$TOKEN" '{}'
   expect "internal quota API is not routed" 403 "$CODE"
 
+  if [ "$STACK" != localstack ]; then
+    step "Rate limit: enforced by the Envoy gateway (429)"
+    say "The bucket holds 40 requests and refills 20 a second, so a burst of 80 is partly refused:"
+    for _ in $(seq 80); do curl -s -o /dev/null -w '%{http_code}\n' "$BASE/items" & done | sort | uniq -c | sed 's/^/    /'
+    wait
+    sleep 2
+    return 0
+  fi
   step "Rate limit: declared at the gateway stage, not enforced by LocalStack"
   aws_ apigateway get-stage --rest-api-id "$API_ID" --stage-name "$STAGE" \
     --query 'methodSettings."*/*".{throttlingRateLimit:throttlingRateLimit,throttlingBurstLimit:throttlingBurstLimit}' --output json

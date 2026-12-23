@@ -1,0 +1,190 @@
+# The API gateway of the local stack without LocalStack. It does what AWS API Gateway does in
+# production: routes /v1, verifies the Cognito ID token, sets the identity headers from its claims
+# (never from the client), adds the correlation id and limits the request rate. Everything outside
+# /v1 is the built frontend from the growpath-frontend bucket, as CloudFront serves it in AWS.
+# __POOL_ID__ is replaced when the container starts.
+static_resources:
+  listeners:
+    - name: api
+      address:
+        socket_address: {address: 0.0.0.0, port_value: 8080}
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: api
+                normalize_path: true
+                merge_slashes: true
+                path_with_escaped_slashes_action: REJECT_REQUEST
+                access_log:
+                  - name: envoy.access_loggers.stdout
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+                      log_format:
+                        json_format:
+                          service: gateway
+                          level: INFO
+                          event: request
+                          correlation_id: "%REQ(X-REQUEST-ID)%"
+                          method: "%REQ(:METHOD)%"
+                          path: "%REQ(X-ENVOY-ORIGINAL-PATH?:PATH)%"
+                          status: "%RESPONSE_CODE%"
+                          duration_ms: "%DURATION%"
+                route_config:
+                  request_headers_to_add:
+                    - header: {key: X-Correlation-Id, value: "%REQ(X-REQUEST-ID)%"}
+                      append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                  virtual_hosts:
+                    - name: api
+                      domains: ["*"]
+                      routes:
+                        - match: {path: /v1/items, headers: [{name: ":method", string_match: {exact: GET}}]}
+                          route: {cluster: commerce}
+                        - match: {safe_regex: {regex: "/v1/items/[^/]+"}, headers: [{name: ":method", string_match: {exact: GET}}]}
+                          route: {cluster: commerce}
+                        - match: {safe_regex: {regex: "/v1/plants/[^/]+"}, headers: [{name: ":method", string_match: {exact: GET}}]}
+                          route: {cluster: plant_care}
+                        - match: {path: /v1/orders, headers: [{name: ":method", string_match: {exact: POST}}]}
+                          route: {cluster: commerce}
+                        - match: {path_separated_prefix: /v1/journals}
+                          route: {cluster: plant_care}
+                        - match: {prefix: /v1/updates/}
+                          route: {cluster: plant_care}
+                        - match: {path_separated_prefix: /v1/expert/tickets}
+                          route: {cluster: expert}
+                        - match: {path: /v1/me, headers: [{name: ":method", string_match: {exact: GET}}]}
+                          route: {cluster: expert}
+                        - match: {path: /v1/me/entitlement, headers: [{name: ":method", string_match: {exact: GET}}]}
+                          route: {cluster: entitlement}
+                        - match: {path_separated_prefix: /v1/admin/users}
+                          route: {cluster: expert}
+                        # As API Gateway answers for a route it does not have.
+                        - match: {prefix: /v1/}
+                          direct_response:
+                            status: 403
+                            body: {inline_string: '{"message":"Missing Authentication Token"}'}
+                        - match: {prefix: /}
+                          route: {cluster: moto, prefix_rewrite: /growpath-frontend/}
+                http_filters:
+                  # Identity headers of the client are dropped before anything else happens.
+                  - name: strip_identity
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
+                      default_source_code:
+                        inline_string: |
+                          function envoy_on_request(handle)
+                            local headers = handle:headers()
+                            headers:remove("x-user-id")
+                            headers:remove("x-user-groups")
+                            local token = headers:get("authorization")
+                            if token and token:sub(1, 7) == "Bearer " then
+                              headers:replace("authorization", token:sub(8))
+                            end
+                            local path = headers:get(":path"):match("^[^?]*")
+                            if path:sub(1, 4) ~= "/v1/" and not path:match("%.[%w]+$") then
+                              headers:replace(":path", "/index.html")
+                            end
+                          end
+                  - name: envoy.filters.http.jwt_authn
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
+                      providers:
+                        cognito:
+                          from_headers: [{name: Authorization}]
+                          payload_in_metadata: claims
+                          forward: true
+                          remote_jwks:
+                            http_uri:
+                              uri: http://moto:4566/__POOL_ID__/.well-known/jwks.json
+                              cluster: moto
+                              timeout: 3s
+                            cache_duration: 60s
+                      rules:
+                        # The catalog and the plant profiles are readable without signing in.
+                        - match: {path: /v1/items, headers: [{name: ":method", string_match: {exact: GET}}]}
+                        - match: {safe_regex: {regex: "/v1/(items|plants)/[^/]+"}, headers: [{name: ":method", string_match: {exact: GET}}]}
+                        - match: {prefix: /v1/}
+                          requires: {provider_name: cognito}
+                  - name: identity_from_token
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
+                      default_source_code:
+                        inline_string: |
+                          function envoy_on_request(handle)
+                            local jwt = handle:streamInfo():dynamicMetadata():get("envoy.filters.http.jwt_authn")
+                            if not jwt or not jwt["claims"] then
+                              return
+                            end
+                            local claims = jwt["claims"]
+                            handle:headers():replace("x-user-id", claims["sub"])
+                            local groups = claims["cognito:groups"]
+                            if groups then
+                              handle:headers():replace("x-user-groups", table.concat(groups, ","))
+                            end
+                          end
+                  # Higher than the 2 requests a second declared on the AWS stage, so that the demo
+                  # scripts are not cut off; this gateway does enforce it (429).
+                  - name: envoy.filters.http.local_ratelimit
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
+                      stat_prefix: api
+                      token_bucket: {max_tokens: 40, tokens_per_fill: 20, fill_interval: 1s}
+                      filter_enabled:
+                        default_value: {numerator: 100, denominator: HUNDRED}
+                      filter_enforced:
+                        default_value: {numerator: 100, denominator: HUNDRED}
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+  clusters:
+    - name: commerce
+      type: STRICT_DNS
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: commerce
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: {address: commerce, port_value: 8000}
+    - name: entitlement
+      type: STRICT_DNS
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: entitlement
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: {address: entitlement, port_value: 8000}
+    - name: plant_care
+      type: STRICT_DNS
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: plant_care
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: {address: plant-care, port_value: 8000}
+    - name: expert
+      type: STRICT_DNS
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: expert
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: {address: expert-consultation, port_value: 8000}
+    - name: moto
+      type: STRICT_DNS
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: moto
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: {address: moto, port_value: 4566}
