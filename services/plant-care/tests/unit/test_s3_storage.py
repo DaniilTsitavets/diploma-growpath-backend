@@ -132,3 +132,23 @@ def test_delete_removes_the_object_from_the_bucket():
     S3PhotoStorage(client, "growpath-photos", 600).delete("k")
 
     assert client.deleted == [{"Bucket": "growpath-photos", "Key": "k"}]
+
+
+def test_the_service_calls_the_store_itself_and_only_signs_with_the_public_client():
+    calls: list[str] = []
+
+    class Internal:
+        def head_object(self, **kwargs) -> dict:
+            calls.append("internal head")
+            return {"ContentLength": 1, "ContentType": "image/png"}
+
+    class Public:
+        def generate_presigned_url(self, operation: str, **kwargs) -> str:
+            calls.append("public " + operation)
+            return "https://public.test/k"
+
+    photos = S3PhotoStorage(Internal(), "growpath-photos", 600, signer=Public())
+
+    photos.head("k")
+    assert photos.download_url("k") == "https://public.test/k"
+    assert calls == ["internal head", "public get_object"]

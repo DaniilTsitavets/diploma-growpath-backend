@@ -91,7 +91,10 @@ def create_app(
         create_sqs_client(settings), settings.ticket_events_queue_url
     )
     photo_storage = photo_storage or S3PhotoStorage(
-        create_s3_client(settings), settings.photos_bucket, settings.photo_url_ttl_seconds
+        create_s3_client(settings, presigning=False),
+        settings.photos_bucket,
+        settings.photo_url_ttl_seconds,
+        signer=create_s3_client(settings),
     )
 
     app = FastAPI(title="GrowPath plant-care", version="0.1.0", lifespan=lifespan)

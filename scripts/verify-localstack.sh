@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Checks a running stack: LocalStack and its provisioning, the gateway (authorizer, routes, identity
-# headers, throttling), SNS->SQS->DLQ, and the health of every service.
+# Checks a running stack: the AWS stand-in and its provisioning, the gateway (authorizer, routes,
+# identity headers, throttling), SNS->SQS->DLQ, and the health of every service.
 set -uo pipefail
+# STACK=moto (docker-compose.yaml, the default) or localstack (localstack-docker-compose.yaml).
+STACK=${STACK:-moto}
 
 export AWS_ENDPOINT_URL=${AWS_ENDPOINT_URL_HOST:-http://localhost:4566}
 export AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-us-east-1}
@@ -30,9 +32,14 @@ login() {
     --auth-parameters "USERNAME=$1,PASSWORD=$2" --query AuthenticationResult.IdToken --output text
 }
 
-say "1. LocalStack license and enabled services"
-curl -fs "$AWS_ENDPOINT_URL/_localstack/info" | jq '{version, edition, is_license_activated}'
-curl -fs "$AWS_ENDPOINT_URL/_localstack/health" | jq '.services | with_entries(select(.key|test("apigateway|cognito-idp|sns|sqs|s3")))'
+if [ "$STACK" = localstack ]; then
+  say "1. LocalStack license and enabled services"
+  curl -fs "$AWS_ENDPOINT_URL/_localstack/info" | jq '{version, edition, is_license_activated}'
+  curl -fs "$AWS_ENDPOINT_URL/_localstack/health" | jq '.services | with_entries(select(.key|test("apigateway|cognito-idp|sns|sqs|s3")))'
+else
+  say "1. moto answers"
+  expect "moto" 200 "$(status "$AWS_ENDPOINT_URL/moto-api/")"
+fi
 
 say "2. Cognito tokens"
 pool_id=$(aws_ cognito-idp list-user-pools --max-results 10 --query 'UserPools[?Name==`growpath`].Id|[0]' --output text)
@@ -41,8 +48,12 @@ token=$(login "$TEST_USER" "$TEST_PASSWORD")
 expert_token=$(login "$EXPERT_USER" "$EXPERT_PASSWORD")
 echo "pool=$pool_id client=$client_id user_token_length=${#token} expert_token_length=${#expert_token}"
 
-api_id=$(aws_ apigateway get-rest-apis --query 'items[?name==`growpath-gateway`].id|[0]' --output text)
-base="$AWS_ENDPOINT_URL/restapis/$api_id/$STAGE/_user_request_/v1"
+if [ "$STACK" = localstack ]; then
+  api_id=$(aws_ apigateway get-rest-apis --query 'items[?name==`growpath-gateway`].id|[0]' --output text)
+  base="$AWS_ENDPOINT_URL/restapis/$api_id/$STAGE/_user_request_/v1"
+else
+  base="${GATEWAY_BASE_URL:-http://localhost:8080}/v1"
+fi
 
 say "3. Authorizer: no token and a garbage token are refused, except on the public catalog"
 expect "journals, no token" 401 "$(status "$base/journals")"
@@ -128,7 +139,7 @@ expect "S3 preflight for a presigned PUT" "$origin" \
   "$(header Access-Control-Allow-Origin -X OPTIONS -H "Origin: $origin" -H 'Access-Control-Request-Method: PUT' \
     -H 'Access-Control-Request-Headers: content-type' "$AWS_ENDPOINT_URL/growpath-photos/probe.jpg")"
 
-say "6. Throttling (informational: LocalStack stores the limit but does not enforce it, so only 200 is expected)"
+say "6. Throttling (informational: Envoy enforces its limit; LocalStack stores one but does not apply it)"
 for _ in $(seq 30); do curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: $token" "$base/items"; done | sort | uniq -c
 
 say "7. SNS -> SQS and DLQ"

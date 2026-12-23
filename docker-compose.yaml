@@ -1,7 +1,9 @@
-# Local stack of GrowPath: four services, one PostgreSQL per service and LocalStack as the AWS stand-in.
+# Local stack of GrowPath without any account or token: four services, one PostgreSQL per service,
+# moto as the AWS stand-in (Cognito, SQS, SNS, S3) and Envoy as the API gateway. `make up`.
+# The LocalStack variant of the same stack is localstack-docker-compose.yaml.
 #
 # Networks (isolation):
-#   backend        services, LocalStack and kb-import; the only network with access to the internet.
+#   backend        services, moto, the gateway and kb-import; the only network with access to the internet.
 #   <svc>-db-net   one per service, `internal` (no route out): holds only that service and its database,
 #                  so a service cannot reach another service's database.
 # Volumes: one named volume per database, so the data survives `make down`; `make reset` removes it.
@@ -23,30 +25,80 @@ x-postgres: &postgres
     retries: 10
 
 services:
-  localstack:
-    image: localstack/localstack:2026.10.6
+  moto:
+    image: motoserver/moto:5.2.7
     restart: unless-stopped
-    mem_limit: 2g
-    cpus: 2.0
+    mem_limit: 512m
+    cpus: 1.0
     networks:
       - backend
     ports:
       - "127.0.0.1:4566:4566"
+    command: ["-H", "0.0.0.0", "-p", "4566"]
     environment:
-      LOCALSTACK_AUTH_TOKEN: ${LOCALSTACK_AUTH_TOKEN:?export LOCALSTACK_AUTH_TOKEN before starting}
-      SERVICES: apigateway,cognito-idp,sns,sqs,s3,sts,iam,cloudfront
-      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
-      # Password of the root admin (admin@growpath.test). Empty: the admin user is not created.
-      ROOT_ADMIN_PASSWORD: ${ROOT_ADMIN_PASSWORD:-}
-      # Cognito answers 403 to any browser origin not on this list (Vite dev and preview servers).
-      EXTRA_CORS_ALLOWED_ORIGINS: http://127.0.0.1:5173,http://127.0.0.1:4173,http://localhost:5173,http://localhost:4173
-    volumes:
-      - ./infra/localstack/init:/etc/localstack/init:ro
+      # The account id of the ARNs and queue URLs the services are configured with.
+      MOTO_ACCOUNT_ID: "000000000000"
     healthcheck:
-      test: ["CMD", "python3", "-c", "import json, sys, urllib.request; sys.exit(0 if json.load(urllib.request.urlopen('http://localhost:4566/_localstack/init/ready', timeout=3))['completed'] else 1)"]
-      interval: 5s
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4566/moto-api/', timeout=3)"]
+      interval: 3s
       timeout: 5s
-      retries: 30
+      retries: 20
+
+  # One-shot: creates the user pool and users, the queues and topics and the buckets in moto, and
+  # writes the ids that are only known afterwards into the `provisioned` volume.
+  provision:
+    image: amazon/aws-cli:2.43.7
+    restart: "no"
+    networks:
+      - backend
+    entrypoint: ["bash", "/etc/growpath/moto/provision.sh"]
+    environment:
+      AWS_ENDPOINT_URL: http://moto:4566
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      ROOT_ADMIN_PASSWORD: ${ROOT_ADMIN_PASSWORD:-}
+    volumes:
+      - ./infra/moto:/etc/growpath/moto:ro
+      - ./infra/provision:/etc/growpath/provision:ro
+      - provisioned:/provisioned
+    depends_on:
+      moto:
+        condition: service_healthy
+
+  gateway:
+    image: envoyproxy/envoy:v1.39.6
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: 1.0
+    networks:
+      - backend
+    ports:
+      - "127.0.0.1:8080:8080"
+    # The JWKS address contains the user pool id, known only after provisioning.
+    entrypoint:
+      - bash
+      - -c
+      - sed "s/__POOL_ID__/$$(cat /provisioned/pool_id)/g" /etc/growpath/envoy.yaml > /tmp/envoy.yaml && exec envoy -c /tmp/envoy.yaml --log-level warning
+    volumes:
+      - ./infra/gateway/envoy.yaml:/etc/growpath/envoy.yaml:ro
+      - provisioned:/provisioned:ro
+    depends_on:
+      provision:
+        condition: service_completed_successfully
+      commerce:
+        condition: service_healthy
+      entitlement:
+        condition: service_healthy
+      plant-care:
+        condition: service_healthy
+      expert-consultation:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/8080"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   commerce:
     image: growpath/commerce:${IMAGE_TAG:-dev}
@@ -70,9 +122,9 @@ services:
     environment:
       COMMERCE_DATABASE_URL: postgresql+psycopg://commerce:${COMMERCE_DB_PASSWORD:?set COMMERCE_DB_PASSWORD}@commerce-db:5432/commerce
       COMMERCE_ORDER_PLACED_TOPIC_ARN: arn:aws:sns:us-east-1:000000000000:order-placed
-      # LocalStack only. The code uses the default AWS credential chain and never reads keys
+      # Local stack only. The code uses the default AWS credential chain and never reads keys
       # itself, so on EKS the pod gets its role through Pod Identity / OIDC without these.
-      COMMERCE_AWS_ENDPOINT_URL: http://localstack:4566
+      COMMERCE_AWS_ENDPOINT_URL: http://moto:4566
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-test}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-test}
     ports:
@@ -80,8 +132,8 @@ services:
     depends_on:
       commerce-db:
         condition: service_healthy
-      localstack:
-        condition: service_healthy
+      provision:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live', timeout=2)"]
       interval: 5s
@@ -109,10 +161,10 @@ services:
     command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:create_app"]
     environment:
       ENTITLEMENT_DATABASE_URL: postgresql+psycopg://entitlement:${ENTITLEMENT_DB_PASSWORD:?set ENTITLEMENT_DB_PASSWORD}@entitlement-db:5432/entitlement
-      ENTITLEMENT_ORDER_PLACED_QUEUE_URL: http://localstack:4566/000000000000/entitlement-order-placed
-      ENTITLEMENT_TICKET_EVENTS_QUEUE_URL: http://localstack:4566/000000000000/entitlement-ticket-events
-      # LocalStack only; see the commerce service for why the code never reads keys itself.
-      ENTITLEMENT_AWS_ENDPOINT_URL: http://localstack:4566
+      ENTITLEMENT_ORDER_PLACED_QUEUE_URL: http://moto:4566/000000000000/entitlement-order-placed
+      ENTITLEMENT_TICKET_EVENTS_QUEUE_URL: http://moto:4566/000000000000/entitlement-ticket-events
+      # Local stack only; see the commerce service for why the code never reads keys itself.
+      ENTITLEMENT_AWS_ENDPOINT_URL: http://moto:4566
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-test}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-test}
     ports:
@@ -120,8 +172,8 @@ services:
     depends_on:
       entitlement-db:
         condition: service_healthy
-      localstack:
-        condition: service_healthy
+      provision:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live', timeout=2)"]
       interval: 5s
@@ -149,8 +201,8 @@ services:
     command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:create_app"]
     environment:
       PLANT_CARE_DATABASE_URL: postgresql+psycopg://plant_care:${PLANT_CARE_DB_PASSWORD:?set PLANT_CARE_DB_PASSWORD}@plant-care-db:5432/plant_care
-      PLANT_CARE_ORDER_PLACED_QUEUE_URL: http://localstack:4566/000000000000/plant-care-order-placed
-      PLANT_CARE_TICKET_EVENTS_QUEUE_URL: http://localstack:4566/000000000000/plant-care-ticket-events
+      PLANT_CARE_ORDER_PLACED_QUEUE_URL: http://moto:4566/000000000000/plant-care-order-placed
+      PLANT_CARE_TICKET_EVENTS_QUEUE_URL: http://moto:4566/000000000000/plant-care-ticket-events
       PLANT_CARE_ENTITLEMENT_URL: http://entitlement:8000
       PLANT_CARE_ESCALATION_TOPIC_ARN: arn:aws:sns:us-east-1:000000000000:escalation-requested
       # Equal to the entitlement default (ENTITLEMENT_EXPERT_RESERVATION_TTL_HOURS = 24).
@@ -170,9 +222,9 @@ services:
       # Per model call; a slow live model may need more than the default (set it in .env).
       PLANT_CARE_MODEL_TIMEOUT_SECONDS: ${PLANT_CARE_MODEL_TIMEOUT_SECONDS:-30}
       PLANT_CARE_CHAT_MODEL_TIMEOUT_SECONDS: ${PLANT_CARE_CHAT_MODEL_TIMEOUT_SECONDS:-8}
-      # LocalStack only; see the commerce service for why the code never reads keys itself.
-      PLANT_CARE_AWS_ENDPOINT_URL: http://localstack:4566
-      # Presigned photo URLs are opened from the host, where LocalStack is on loopback.
+      # Local stack only; see the commerce service for why the code never reads keys itself.
+      PLANT_CARE_AWS_ENDPOINT_URL: http://moto:4566
+      # Presigned photo URLs are opened from the host, where moto is on loopback.
       PLANT_CARE_PHOTOS_PUBLIC_ENDPOINT_URL: http://127.0.0.1:4566
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-test}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-test}
@@ -181,8 +233,8 @@ services:
     depends_on:
       plant-care-db:
         condition: service_healthy
-      localstack:
-        condition: service_healthy
+      provision:
+        condition: service_completed_successfully
       entitlement:
         condition: service_healthy
     healthcheck:
@@ -242,19 +294,22 @@ services:
     networks:
       - backend
       - expert-db-net
-    command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:create_app"]
+    command:
+      - sh
+      - -c
+      - export EXPERT_CONSULTATION_COGNITO_USER_POOL_ID="$$(cat /provisioned/pool_id)" && alembic upgrade head && exec uvicorn app.main:create_app
+    volumes:
+      - provisioned:/provisioned:ro
     environment:
       EXPERT_CONSULTATION_DATABASE_URL: postgresql+psycopg://expert:${EXPERT_DB_PASSWORD:?set EXPERT_DB_PASSWORD}@expert-db:5432/expert
-      EXPERT_CONSULTATION_ESCALATION_QUEUE_URL: http://localstack:4566/000000000000/expert-escalation-requested
+      EXPERT_CONSULTATION_ESCALATION_QUEUE_URL: http://moto:4566/000000000000/expert-escalation-requested
       EXPERT_CONSULTATION_TICKET_EVENTS_TOPIC_ARN: arn:aws:sns:us-east-1:000000000000:ticket-events
       # The author's assumption: an unanswered ticket expires 72 hours after it was created.
       EXPERT_CONSULTATION_TICKET_TTL_SECONDS: "259200"
       EXPERT_CONSULTATION_REPUBLISH_GRACE_SECONDS: "30"
-      # LocalStack only; see the commerce service for why the code never reads keys itself.
-      EXPERT_CONSULTATION_AWS_ENDPOINT_URL: http://localstack:4566
-      # The admin API manages users in this Cognito pool (fixed id, see 01-provision.sh).
-      EXPERT_CONSULTATION_COGNITO_USER_POOL_ID: us-east-1_growpath
-      # Presigned photo URLs are opened from the host, where LocalStack is on loopback.
+      # Local stack only; see the commerce service for why the code never reads keys itself.
+      EXPERT_CONSULTATION_AWS_ENDPOINT_URL: http://moto:4566
+      # Presigned photo URLs are opened from the host, where moto is on loopback.
       EXPERT_CONSULTATION_PHOTOS_PUBLIC_ENDPOINT_URL: http://127.0.0.1:4566
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-test}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-test}
@@ -263,8 +318,8 @@ services:
     depends_on:
       expert-db:
         condition: service_healthy
-      localstack:
-        condition: service_healthy
+      provision:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live', timeout=2)"]
       interval: 5s
@@ -328,3 +383,4 @@ volumes:
   entitlement-db-data: {}
   plant-care-db-data: {}
   expert-db-data: {}
+  provisioned: {}

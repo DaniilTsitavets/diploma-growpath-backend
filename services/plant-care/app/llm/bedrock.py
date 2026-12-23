@@ -4,14 +4,21 @@ import time
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from app.llm.transport import ModelPrompt, PermanentModelError, TransientModelError
+from app.llm.transport import (
+    ModelPrompt,
+    ModelThrottled,
+    PermanentModelError,
+    TransientModelError,
+)
 from app.service.model import ModelEffort
 
 logger = logging.getLogger(__name__)
 
+THROTTLE_CODES = frozenset(
+    {"ThrottlingException", "ServiceQuotaExceededException", "TooManyRequestsException"}
+)
 TRANSIENT_CODES = frozenset(
     {
-        "ThrottlingException",
         "ServiceUnavailableException",
         "ModelTimeoutException",
         "InternalServerException",
@@ -55,6 +62,9 @@ class BedrockTransport:
         except ClientError as error:
             code = error.response.get("Error", {}).get("Code", "")
             self._log(started, outcome=code)
+            if code in THROTTLE_CODES:
+                logger.warning("model throttled", extra={"target": "bedrock", "error_code": code})
+                raise ModelThrottled(code) from error
             if code in TRANSIENT_CODES:
                 raise TransientModelError(code) from error
             raise PermanentModelError(code) from error
