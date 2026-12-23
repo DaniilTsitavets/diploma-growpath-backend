@@ -66,8 +66,13 @@ class S3PhotoReader:
 
 
 class S3PhotoStorage:
-    def __init__(self, client, bucket: str, url_ttl_seconds: int) -> None:
+    def __init__(self, client, bucket: str, url_ttl_seconds: int, signer=None) -> None:
+        """`client` calls S3 from the service; `signer` signs the URLs the browser opens.
+
+        They differ only when the store has another address outside the service's network.
+        """
         self._client = client
+        self._signer = signer or client
         self._bucket = bucket
         self._url_ttl_seconds = url_ttl_seconds
 
@@ -98,7 +103,7 @@ class S3PhotoStorage:
 
     def _presign(self, operation: str, storage_key: str, **params: str | int) -> str:
         try:
-            return self._client.generate_presigned_url(
+            return self._signer.generate_presigned_url(
                 operation,
                 Params={"Bucket": self._bucket, "Key": storage_key, **params},
                 ExpiresIn=self._url_ttl_seconds,

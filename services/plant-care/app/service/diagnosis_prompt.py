@@ -35,7 +35,16 @@ Rules:
   rationale at most 1000 characters.
 - Rate every cause with a support of "high", "medium" or "low": how strongly the evidence backs it.
   Use "high" only when the evidence clearly favours that cause over the others; do not give a
-  number.
+  number. A cause that rests on a questionnaire answer marked unknown, or on nothing you can see
+  in the photos, is at most "medium": "high" needs a visible sign or an answer that points to it.
+- Do not default to overwatering or to underwatering. Overwatering needs evidence such as wet or
+  waterlogged soil, standing water, soft, mushy or translucent tissue, or rot; underwatering needs
+  very dry soil, wrinkled or thin leaves, or dry crispy tips. Firm, plump leaves with no such
+  signs point elsewhere.
+- Long, thin, stretched or splayed growth, pale new leaves or a plant leaning toward a window point
+  to too little light; check light before watering. Sticky residue, droplets, cottony or scaly
+  spots on leaves or stems point to sap-sucking pests such as mealybugs, scale or aphids; check
+  them before blaming watering.
 - If you cannot tell the top causes apart and no <clarification> block is present, ask ONE short
   clarifying question (at most 500 characters) that names what you cannot tell apart, and leave
   recommendation null. Set request_roots_photo to true only when a photo of the roots and
