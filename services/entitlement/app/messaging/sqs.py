@@ -17,9 +17,9 @@ def create_sqs_client(settings: Settings):
         # Long polling holds the connection for the whole wait, so the read timeout must exceed it.
         # The standard retry mode backs off exponentially with jitter.
         config=Config(
-            connect_timeout=2,
+            connect_timeout=settings.aws_connect_timeout_seconds,
             read_timeout=settings.consumer_wait_seconds + READ_TIMEOUT_MARGIN_SECONDS,
-            retries={"max_attempts": 3, "mode": "standard"},
+            retries={"max_attempts": settings.aws_max_attempts, "mode": "standard"},
         ),
     )
 

@@ -125,6 +125,12 @@ default in code is `us-east-1`, so `<PREFIX>AWS_REGION=eu-north-1` is required f
 | expert-consultation | `COGNITO_USER_POOL_ID` | no | the Cognito user pool id (admin API and `GET /v1/me`) |
 | expert-consultation | `PHOTOS_BUCKET` | no | same photo bucket (presigned GET for the expert) |
 
+Every service also reads its database pool from `DB_POOL_SIZE` (default 5), `DB_MAX_OVERFLOW` (10) and
+`DB_POOL_TIMEOUT_SECONDS` (30), the SQLAlchemy defaults. Size the pool to the request threads of the
+replica and keep replicas times (pool plus overflow) below `max_connections` of the database. Every
+service that calls AWS reads the client timeouts and retries from `AWS_CONNECT_TIMEOUT_SECONDS` (2),
+`AWS_READ_TIMEOUT_SECONDS` (5) and `AWS_MAX_ATTEMPTS` (3).
+
 Optional tuning worth knowing: `PLANT_CARE_DIAGNOSIS_SAMPLES` (parallel model calls per diagnosis,
 default 1), `PLANT_CARE_MODEL_TIMEOUT_SECONDS`, `PLANT_CARE_MODEL_BULKHEAD_SIZE`,
 `EXPERT_CONSULTATION_TICKET_TTL_SECONDS` (default 259200 = 72 h).

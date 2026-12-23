@@ -122,3 +122,14 @@ def test_client_uses_the_configured_endpoint_and_region():
 
     assert client.meta.endpoint_url == "http://localstack:4566"
     assert client.meta.region_name == "eu-west-1"
+
+
+def test_client_takes_its_timeouts_and_attempts_from_the_settings():
+    settings = make_settings(
+        aws_connect_timeout_seconds=1.5, aws_read_timeout_seconds=7, aws_max_attempts=4
+    )
+
+    config = create_sns_client(settings).meta.config
+
+    assert (config.connect_timeout, config.read_timeout) == (1.5, 7)
+    assert config.retries["total_max_attempts"] == 5
