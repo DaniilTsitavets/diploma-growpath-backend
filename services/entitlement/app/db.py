@@ -8,6 +8,9 @@ def create_db_engine(settings: Settings) -> Engine:
     return create_engine(
         settings.database_url.get_secret_value(),
         pool_pre_ping=True,
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
+        pool_timeout=settings.db_pool_timeout_seconds,
         # Day boundaries and `now()` arithmetic must not depend on the server setting.
         connect_args={"options": "-c timezone=UTC"},
     )

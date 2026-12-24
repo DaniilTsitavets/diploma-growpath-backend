@@ -20,7 +20,9 @@ def create_sns_client(settings: Settings):
         endpoint_url=settings.aws_endpoint_url,
         # The standard retry mode backs off exponentially with jitter.
         config=Config(
-            connect_timeout=2, read_timeout=5, retries={"max_attempts": 3, "mode": "standard"}
+            connect_timeout=settings.aws_connect_timeout_seconds,
+            read_timeout=settings.aws_read_timeout_seconds,
+            retries={"max_attempts": settings.aws_max_attempts, "mode": "standard"},
         ),
     )
 

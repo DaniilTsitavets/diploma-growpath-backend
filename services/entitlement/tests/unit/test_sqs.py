@@ -123,3 +123,12 @@ def test_client_uses_the_configured_endpoint_region_and_a_read_timeout_above_the
     assert client.meta.endpoint_url == "http://localstack:4566"
     assert client.meta.region_name == "eu-west-1"
     assert client.meta.config.read_timeout > 20
+
+
+def test_client_takes_its_connect_timeout_and_attempts_from_the_settings():
+    settings = make_settings(aws_connect_timeout_seconds=1.5, aws_max_attempts=4)
+
+    config = create_sqs_client(settings).meta.config
+
+    assert config.connect_timeout == 1.5
+    assert config.retries["total_max_attempts"] == 5
